@@ -28,6 +28,35 @@ function tok(mint){
   return `<a class="tok" target="_blank" href="https://dexscreener.com/solana/${esc(mint)}"><span class="ti"><span class="tl">${esc(sym[0]||'?')}</span>${img?`<img src="${esc(img)}" loading="lazy" alt="" onerror="this.remove()">`:''}</span><span class="tn"><b>${esc(sym)}</b><span class="sub">${esc(m.name||sh(mint))}</span></span></a>`;
 }
 
+// ---- skor keamanan token ----
+let SEC={};
+const secLabel={aman:'Aman',waspada:'Waspada',bahaya:'Bahaya'};
+function sec(mint){
+  const r=SEC[mint];
+  if(!r)return `<button class="b sm gray" onclick="checkSec('${esc(mint)}')" title="Cek keamanan token (memakai kredit Helius)">Cek</button>`;
+  if(r.error)return `<button class="b sm gray" onclick="checkSec('${esc(mint)}')" title="${esc(r.error)}">Ulangi</button>`;
+  return `<button class="pill ${r.level}" onclick="showSec('${esc(mint)}')" title="${esc(secLabel[r.level])}: klik untuk detail">${r.score}</button>`;
+}
+async function checkSec(mint){
+  const r=await api('/api/security?mint='+encodeURIComponent(mint));
+  if(r.error)await notify(r.error,'Cek keamanan gagal');
+  SEC[mint]=r;refresh();
+}
+function showSec(mint){
+  const r=SEC[mint];if(!r||r.error)return;
+  const m=TOK[mint]||{};
+  const mark={high:'⛔',med:'⚠️',info:'ℹ️'};
+  const lines=[`Skor ${r.score}/100 (${secLabel[r.level]})`,'',
+    `Mint authority: ${r.mintAuth?'AKTIF ⛔':'dicabut ✅'}`,
+    `Freeze authority: ${r.freezeAuth?'AKTIF ⛔':'dicabut ✅'}`,
+    `Top 10 holder: ${r.top10Pct==null?'tidak diketahui':r.top10Pct.toFixed(1)+'% supply (di luar pool)'}`,
+    `Dev holding: ${r.dev?r.dev.pct.toFixed(2)+'% ('+sh(r.dev.address)+')':'tidak diketahui'}`,
+    r.pump?`Pump.fun: ${r.pump.complete?'sudah migrasi':'bonding curve '+r.pump.progress.toFixed(0)+'%'}`:null,'',
+    ...r.flags.map(f=>`${mark[f.sev]||''} ${f.text}`),'',
+    `Dicek ${when(r.t)}`].filter(x=>x!==null);
+  dialog({title:(m.symbol||sh(mint))+' · keamanan token',msg:lines.join('\n'),ok:'Tutup',cancel:null});
+}
+
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
   ['dash','wallets','hist','look','ana'].forEach(t=>$('#'+t).hidden=t!==b.dataset.t);
@@ -35,7 +64,7 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
 let settingsLoaded=false;
 async function refresh(){render(await api('/api/state'))}
 function render(s){
-  S=s;TOK=s.tokens||{};SOLUSD=s.solUsd||0;
+  S=s;TOK=s.tokens||{};SOLUSD=s.solUsd||0;SEC={...SEC,...(s.security||{})};
   const wl=Object.fromEntries(s.wallets.map(w=>[w.address,w.label]));
   $('#warn').innerHTML=(!s.hasKey?'<div class="warn">HELIUS_API_KEY belum diisi. Buat file <b>.env</b> berisi <code>HELIUS_API_KEY=kunci_anda</code> lalu restart server.</div>':'')+(s.lastError?`<div class="warn">Error Helius: ${esc(s.lastError)}</div>`:'');
   const pnl=s.equity-s.startBalance;
@@ -45,15 +74,15 @@ function render(s){
    <div class="card"><div class="lbl">Total ekuitas</div><div class="big">${sol(s.equity)}</div><div class="sub">${usd(s.equity)}</div></div>
    <div class="card"><div class="lbl">PnL total</div><div class="big ${cls(pnl)}">${pnl>=0?'+':''}${sol(pnl)}</div><div class="sub ${cls(pnl)}">${usd(pnl)} · ${(pnl/s.startBalance*100).toFixed(1)}%</div></div>
    <div class="card"><div class="lbl">Jumlah trade (buy + sell)</div><div class="big">${ok.length}</div><div class="sub">${ok.filter(t=>t.side==='buy').length} buy · ${ok.filter(t=>t.side==='sell').length} sell · ${s.positions.length} posisi terbuka</div></div>`;
-  $('#pos').innerHTML='<tr><th>Token</th><th>Jumlah</th><th>Harga</th><th>Modal</th><th>Nilai</th><th>PnL</th><th>Sumber</th></tr>'+
-    (s.positions.map(p=>`<tr><td data-l="Token">${tok(p.mint)}</td><td data-l="Jumlah">${p.amount.toLocaleString('en-US',{maximumSignificantDigits:6})}</td><td data-l="Harga">${pxBoth(p.lastPrice||0)}</td><td data-l="Modal">${money(p.costSol)}</td><td data-l="Nilai">${money(p.value)}</td><td data-l="PnL" class="${cls(p.pnl)}">${money(p.pnl,true)}<div class="sub ${cls(p.pnl)}">${p.costSol?(p.pnl/p.costSol*100).toFixed(1)+'%':''}</div></td><td data-l="Sumber">${esc(wl[p.source]||sh(p.source))}</td></tr>`).join('')||'<tr><td colspan=7 class="lbl">Belum ada posisi</td></tr>');
+  $('#pos').innerHTML='<tr><th>Token</th><th>Jumlah</th><th>Harga</th><th>Modal</th><th>Nilai</th><th>PnL</th><th>Risiko</th><th>Sumber</th></tr>'+
+    (s.positions.map(p=>`<tr><td data-l="Token">${tok(p.mint)}</td><td data-l="Jumlah">${p.amount.toLocaleString('en-US',{maximumSignificantDigits:6})}</td><td data-l="Harga">${pxBoth(p.lastPrice||0)}</td><td data-l="Modal">${money(p.costSol)}</td><td data-l="Nilai">${money(p.value)}</td><td data-l="PnL" class="${cls(p.pnl)}">${money(p.pnl,true)}<div class="sub ${cls(p.pnl)}">${p.costSol?(p.pnl/p.costSol*100).toFixed(1)+'%':''}</div></td><td data-l="Risiko">${sec(p.mint)}</td><td data-l="Sumber">${esc(wl[p.source]||sh(p.source))}</td></tr>`).join('')||'<tr><td colspan=8 class="lbl">Belum ada posisi</td></tr>');
   if(!settingsLoaded){$('#sb').value=s.settings.buySol;$('#sf').value=s.settings.feePct;settingsLoaded=true}
   $('#wt').innerHTML='<tr><th>Label</th><th>Alamat</th><th>Copytrade</th><th></th></tr>'+
     (s.wallets.map(w=>`<tr><td data-l="Label">${esc(w.label)}</td><td data-l="Alamat" class="mono"><a href="#" onclick="goLook('${esc(w.address)}');return false">${esc(w.address)}</a></td>
      <td data-l="Copytrade"><button class="b sm ${w.copy?'on':'gray'}" onclick="toggle('${esc(w.address)}')">${w.copy?'AKTIF':'MATI'}</button></td>
      <td><button class="b sm red" onclick="del('${esc(w.address)}')">Hapus</button></td></tr>`).join('')||'<tr><td colspan=4 class="lbl">Belum ada wallet</td></tr>');
-  $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
-    (s.trades.map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${esc(t.status)}</td></tr>`).join('')||'<tr><td colspan=9 class="lbl">Belum ada trade</td></tr>');
+  $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Risiko</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
+    (s.trades.map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Risiko">${sec(t.mint)}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${esc(t.status)}</td></tr>`).join('')||'<tr><td colspan=10 class="lbl">Belum ada trade</td></tr>');
   drawPnl();
   if(!eqStarted){eqStarted=true;drawEquity()}
 }
@@ -89,13 +118,13 @@ async function lookup(){
   const chips=Object.entries(vc).sort((a,b)=>b[1]-a[1]).map(([v,n])=>`<span class="chip">${esc(v)} <b>${n}</b></span>`).join(' ');
   $('#lres').innerHTML=`<div class="card"><div class="lbl">Saldo</div><div class="big">${sol(r.sol)}</div><div class="sub">${usd(r.sol)}</div></div>
   <div class="card"><b>Buy / Sell memecoin</b> <span class="lbl">(${swaps.length} dari ${r.txs.length} transaksi terakhir)</span><div style="margin:8px 0">${chips}</div>
-  <table><tr><th>Waktu</th><th>Sisi</th><th>Token</th><th>Jumlah token</th><th>SOL</th><th>Harga</th><th>Venue</th></tr>`+
+  <table><tr><th>Waktu</th><th>Sisi</th><th>Token</th><th>Risiko</th><th>Jumlah token</th><th>SOL</th><th>Harga</th><th>Venue</th></tr>`+
   (swaps.map(t=>{const s=t.swap;return `<tr><td data-l="Waktu">${when(t.time)}</td>
    <td data-l="Sisi" class="${s.side==='buy'?'g':'r'}"><b>${s.side.toUpperCase()}</b></td>
-   <td data-l="Token">${tok(s.mint)}</td>
+   <td data-l="Token">${tok(s.mint)}</td><td data-l="Risiko">${sec(s.mint)}</td>
    <td data-l="Jumlah token">${s.tokenAmount.toLocaleString('en-US',{maximumFractionDigits:2})}</td><td data-l="SOL">${money(s.sol)}</td>
    <td data-l="Harga">${pxBoth(s.sol/s.tokenAmount)}</td>
-   <td data-l="Venue"><a target="_blank" href="https://solscan.io/tx/${esc(t.signature)}">${esc(s.venue||t.source||'lihat')}</a></td></tr>`}).join('')||'<tr><td colspan=7 class="lbl">Tidak ada buy/sell terdeteksi</td></tr>')+'</table></div>';
+   <td data-l="Venue"><a target="_blank" href="https://solscan.io/tx/${esc(t.signature)}">${esc(s.venue||t.source||'lihat')}</a></td></tr>`}).join('')||'<tr><td colspan=8 class="lbl">Tidak ada buy/sell terdeteksi</td></tr>')+'</table></div>';
 }
 let anaRows=[],anaSort='pnl';
 function renderAna(){
