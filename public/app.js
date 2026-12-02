@@ -28,6 +28,16 @@ function tok(mint){
   return `<a class="tok" target="_blank" href="https://dexscreener.com/solana/${esc(mint)}"><span class="ti"><span class="tl">${esc(sym[0]||'?')}</span>${img?`<img src="${esc(img)}" loading="lazy" alt="" onerror="this.remove()">`:''}</span><span class="tn"><b>${esc(sym)}</b><span class="sub">${esc(m.name||sh(mint))}</span></span></a>`;
 }
 
+// ---- info token saat entry ----
+const kfmt=n=>n==null?'-':'$'+(n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':n.toFixed(0));
+const ageFmt=ms=>{if(ms==null)return '-';const m=ms/6e4;return m<60?Math.round(m)+' mnt':m<2880?(m/60).toFixed(1)+' jam':(m/1440).toFixed(1)+' hari'};
+function entryInfo(i,mint){
+  if(!i)return '<span class="sub">memuat…</span>';
+  const pump=(SEC[mint]||{}).pump;
+  const st=i.migrated===true?'sudah migrasi':i.migrated===false?('bonding curve'+(pump&&!pump.complete?' '+pump.progress.toFixed(0)+'%':'')):(i.dex||'');
+  return `<div>MC ${kfmt(i.mcap)} · Liq ${kfmt(i.liqUsd)}</div><div class="sub">umur ${ageFmt(i.ageMs)} · ${esc(st)}</div>`;
+}
+
 // ---- skor keamanan token ----
 let SEC={};
 const secLabel={aman:'Aman',waspada:'Waspada',bahaya:'Bahaya'};
@@ -78,15 +88,15 @@ function render(s){
    <div class="card"><div class="lbl">Total ekuitas</div><div class="big">${sol(s.equity)}</div><div class="sub">${usd(s.equity)}</div></div>
    <div class="card"><div class="lbl">PnL total</div><div class="big ${cls(pnl)}">${pnl>=0?'+':''}${sol(pnl)}</div><div class="sub ${cls(pnl)}">${usd(pnl)} · ${(pnl/s.startBalance*100).toFixed(1)}%</div></div>
    <div class="card"><div class="lbl">Jumlah trade (buy + sell)</div><div class="big">${ok.length}</div><div class="sub">${ok.filter(t=>t.side==='buy').length} buy · ${ok.filter(t=>t.side==='sell').length} sell · ${s.positions.length} posisi terbuka</div></div>`;
-  $('#pos').innerHTML='<tr><th>Token</th><th>Jumlah</th><th>Harga</th><th>Modal</th><th>Nilai</th><th>PnL</th><th>Risiko</th><th>Sumber</th></tr>'+
-    (s.positions.map(p=>`<tr><td data-l="Token">${tok(p.mint)}</td><td data-l="Jumlah">${p.amount.toLocaleString('en-US',{maximumSignificantDigits:6})}</td><td data-l="Harga">${pxBoth(p.lastPrice||0)}</td><td data-l="Modal">${money(p.costSol)}</td><td data-l="Nilai">${money(p.value)}</td><td data-l="PnL" class="${cls(p.pnl)}">${money(p.pnl,true)}<div class="sub ${cls(p.pnl)}">${p.costSol?(p.pnl/p.costSol*100).toFixed(1)+'%':''}${p.bought&&p.lastPrice?` · ${(p.lastPrice/(p.spent/p.bought)).toFixed(2)}x`:''}</div>${p.tp1||p.tp2?`<div class="sub">TP ${p.tp1?'✓':'·'}${p.tp2?'✓':'·'}</div>`:''}</td><td data-l="Risiko">${sec(p.mint)}</td><td data-l="Sumber">${esc(wl[p.source]||sh(p.source))}</td></tr>`).join('')||'<tr><td colspan=8 class="lbl">Belum ada posisi</td></tr>');
+  $('#pos').innerHTML='<tr><th>Token</th><th>Jumlah</th><th>Harga</th><th>Modal</th><th>Nilai</th><th>PnL</th><th>Info entry</th><th>Risiko</th><th>Sumber</th></tr>'+
+    (s.positions.map(p=>`<tr><td data-l="Token">${tok(p.mint)}</td><td data-l="Jumlah">${p.amount.toLocaleString('en-US',{maximumSignificantDigits:6})}</td><td data-l="Harga">${pxBoth(p.lastPrice||0)}</td><td data-l="Modal">${money(p.costSol)}</td><td data-l="Nilai">${money(p.value)}</td><td data-l="PnL" class="${cls(p.pnl)}">${money(p.pnl,true)}<div class="sub ${cls(p.pnl)}">${p.costSol?(p.pnl/p.costSol*100).toFixed(1)+'%':''}${p.bought&&p.lastPrice?` · ${(p.lastPrice/(p.spent/p.bought)).toFixed(2)}x`:''}</div>${p.tp1||p.tp2?`<div class="sub">TP ${p.tp1?'✓':'·'}${p.tp2?'✓':'·'}</div>`:''}</td><td data-l="Info entry">${entryInfo(p.entryInfo,p.mint)}</td><td data-l="Risiko">${sec(p.mint)}</td><td data-l="Sumber">${esc(wl[p.source]||sh(p.source))}</td></tr>`).join('')||'<tr><td colspan=9 class="lbl">Belum ada posisi</td></tr>');
   if(!settingsLoaded){$('#sb').value=s.settings.buySol;$('#sf').value=s.settings.feePct;const rk=s.settings.risk;$('#re').checked=rk.enabled;$('#rp').value=rk.maxPosPct;$('#ro').value=rk.maxOpen;$('#rd').value=rk.dailyLossPct;const e=s.settings.exit;$('#xe').checked=e.enabled;$('#x1').value=e.tp1x;$('#p1').value=e.tp1pct;$('#x2').value=e.tp2x;$('#p2').value=e.tp2pct;$('#xs').value=e.slPct;$('#xf').checked=e.followSell;settingsLoaded=true}
   $('#wt').innerHTML='<tr><th>Label</th><th>Alamat</th><th>Copytrade</th><th></th></tr>'+
     (s.wallets.map(w=>`<tr><td data-l="Label">${esc(w.label)}</td><td data-l="Alamat" class="mono"><a href="#" onclick="goLook('${esc(w.address)}');return false">${esc(w.address)}</a></td>
      <td data-l="Copytrade"><button class="b sm ${w.copy?'on':'gray'}" onclick="toggle('${esc(w.address)}')">${w.copy?'AKTIF':'MATI'}</button></td>
      <td><button class="b sm red" onclick="del('${esc(w.address)}')">Hapus</button></td></tr>`).join('')||'<tr><td colspan=4 class="lbl">Belum ada wallet</td></tr>');
-  $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Risiko</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
-    (s.trades.map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Risiko">${sec(t.mint)}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${esc(t.status)}${t.reason?`<div class="sub">${esc(t.reason)}</div>`:''}</td></tr>`).join('')||'<tr><td colspan=10 class="lbl">Belum ada trade</td></tr>');
+  $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Risiko</th><th>Info entry</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
+    (s.trades.map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Risiko">${sec(t.mint)}</td><td data-l="Info entry">${t.side==='buy'&&t.status==='ok'?entryInfo(t.info,t.mint):'-'}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${esc(t.status)}${t.reason?`<div class="sub">${esc(t.reason)}</div>`:''}</td></tr>`).join('')||'<tr><td colspan=11 class="lbl">Belum ada trade</td></tr>');
   drawPnl();
   if(!eqStarted){eqStarted=true;drawEquity()}
 }
