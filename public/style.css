@@ -7,7 +7,7 @@
 body{margin:0;background:radial-gradient(1200px 500px at 10% -10%,rgba(139,123,255,.10),transparent 60%),var(--bg);color:var(--tx);font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
 header{padding:16px 28px;background:rgba(16,20,28,.85);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px;position:sticky;top:0;z-index:10}
 h1{font-size:18px;margin:0;font-weight:700;letter-spacing:-.01em;background:linear-gradient(90deg,#b7acff,var(--g));-webkit-background-clip:text;background-clip:text;color:transparent}
-main{max-width:1180px;margin:0 auto;padding:24px 20px}
+main{max-width:1440px;margin:0 auto;padding:24px 20px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:18px}
 .card{background:linear-gradient(180deg,var(--card),var(--bg2));border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:18px;box-shadow:0 4px 18px rgba(0,0,0,.25)}
 .grid .card{margin:0}.lbl{color:var(--mut);font-size:12px}.big{font-size:22px;font-weight:650;margin-top:4px;letter-spacing:-.01em}
@@ -23,7 +23,7 @@ button.b:hover{filter:brightness(1.1)}button.b:disabled{opacity:.5;cursor:wait}
 button.b.sm{padding:4px 10px;font-size:12px}
 button.b.gray{background:var(--card2);color:var(--mut)}button.b.red{background:var(--rbg);color:var(--r)}button.b.on{background:var(--gbg);color:var(--g)}
 table{width:100%;border-collapse:collapse;margin-top:8px}
-th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
+th,td{text-align:left;padding:10px 9px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
 th.n,td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 th{white-space:nowrap}
 th{color:var(--mut);font-weight:500;font-size:12px}tr:last-child td{border-bottom:0}
@@ -73,7 +73,7 @@ sub{font-size:.7em}
 .ti{position:relative;width:30px;height:30px;flex:none;border-radius:50%;background:var(--card2);overflow:hidden;display:inline-block}
 .ti .tl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--p)}
 .ti img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.tn{display:flex;flex-direction:column;min-width:0}.tn .sub{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tn{display:flex;flex-direction:column;min-width:0}.tn .sub{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chip{display:inline-block;background:var(--pl);color:#cfc8ff;border-radius:999px;padding:2px 10px;font-size:12px;margin:0 4px 4px 0}
 
 /* ---- HP: tabel jadi kartu per baris ---- */
