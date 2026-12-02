@@ -57,11 +57,27 @@ function render(s){
   drawPnl();
   if(!eqStarted){eqStarted=true;drawEquity()}
 }
-async function addWallet(){const r=await api('/api/wallets',{address:$('#wa').value.trim(),label:$('#wl').value.trim()});if(r.error)alert(r.error);else{$('#wa').value=$('#wl').value='';refresh()}}
+// ---- dialog (pengganti alert/confirm bawaan browser) ----
+// dialog({title,msg,ok,cancel,danger}) -> Promise<boolean>; cancel=null menyembunyikan tombol batal
+function dialog({title,msg,ok='OK',cancel='Batal',danger=false}){
+  return new Promise(res=>{
+    const prev=document.activeElement;
+    const el=document.createElement('div');el.className='mback';
+    el.innerHTML=`<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3><p>${esc(msg)}</p><div class="acts">${cancel?`<button class="b gray" data-r="0">${esc(cancel)}</button>`:''}<button class="b ${danger?'danger':''}" data-r="1">${esc(ok)}</button></div></div>`;
+    const done=v=>{document.removeEventListener('keydown',key);el.remove();prev&&prev.focus&&prev.focus();res(v)};
+    const key=e=>{if(e.key==='Escape')done(false);if(e.key==='Enter')done(true)};
+    el.onclick=e=>{if(e.target===el)done(false);const r=e.target.dataset?.r;if(r!==undefined)done(r==='1')};
+    document.addEventListener('keydown',key);
+    document.body.appendChild(el);el.querySelector('[data-r="1"]').focus();
+  });
+}
+const notify=(msg,title='Perhatian')=>dialog({title,msg,cancel:null});
+
+async function addWallet(){const r=await api('/api/wallets',{address:$('#wa').value.trim(),label:$('#wl').value.trim()});if(r.error)notify(r.error,'Gagal menambah wallet');else{$('#wa').value=$('#wl').value='';refresh()}}
 const toggle=async a=>{await api('/api/wallets/toggle',{address:a});refresh()};
-const del=async a=>{if(confirm('Hapus wallet?')){await api('/api/wallets/delete',{address:a});refresh()}};
+const del=async a=>{if(await dialog({title:'Hapus wallet?',msg:`Wallet ${sh(a)} tidak lagi dipantau. Posisi simulasi yang sudah terbuka tidak ikut dihapus.`,ok:'Hapus',danger:true})){await api('/api/wallets/delete',{address:a});refresh()}};
 async function saveSettings(){await api('/api/settings',{buySol:$('#sb').value,feePct:$('#sf').value});refresh()}
-async function resetSim(){if(confirm('Reset saldo, posisi, dan riwayat?')){await api('/api/reset',{});settingsLoaded=false;refresh()}}
+async function resetSim(){if(await dialog({title:'Reset simulasi?',msg:'Saldo kembali ke 1 SOL. Semua posisi dan riwayat trade dihapus. Daftar wallet tetap ada dan copytrade dimatikan.',ok:'Reset',danger:true})){await api('/api/reset',{});settingsLoaded=false;refresh()}}
 function goLook(a){document.querySelector('[data-t=look]').click();$('#la').value=a;lookup()}
 async function lookup(){
   const a=$('#la').value.trim();$('#lres').innerHTML='<div class="card">Memuat…</div>';
