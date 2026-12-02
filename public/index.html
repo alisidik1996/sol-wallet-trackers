@@ -18,7 +18,7 @@
     <div class="card"><b>Kinerja per wallet</b> <span class="lbl">realized, dari trade simulasi</span><div class="tw"><table id="wsum"></table></div></div>
   </div>
   <div class="card"><b>Sinyal exit</b> <span class="lbl">dev atau holder besar menjual (dicek tiap 60 detik untuk posisi terbuka)</span><div id="sigs" style="margin-top:8px"></div></div>
-  <div class="card"><b>Posisi terbuka</b><table id="pos"></table></div>
+  <div class="card"><b>Posisi terbuka</b><div class="tw"><table id="pos"></table></div></div>
 </section>
 
 <section id="wallets" hidden>
@@ -46,7 +46,7 @@
       <label class="lbl">Batas rugi harian <input id="rd" type="number" step="0.5" min="0.5" max="100" style="width:70px">%</label>
       <button class="b" onclick="saveRisk()">Simpan batas risiko</button></div>
     <div class="row" style="margin-top:10px" id="killrow"></div></div>
-  <div class="card"><b>Wallet dipantau</b><table id="wt"></table></div>
+  <div class="card"><b>Wallet dipantau</b><div class="tw"><table id="wt"></table></div></div>
 </section>
 
 <section id="hist" hidden>
@@ -57,7 +57,7 @@
     <select id="hx" onchange="applyFilter()"><option value="">Semua status</option><option value="ok">Berhasil</option><option value="skip">Dilewati (skip)</option></select>
     <span class="lbl" id="hc"></span>
     <button class="b sm gray" style="margin-left:auto" onclick="exportCsv()">Export CSV</button></div></div>
-  <div class="card"><table id="ht"></table></div></section>
+  <div class="card"><div class="tw"><table id="ht"></table></div></div></section>
 
 <section id="look" hidden>
   <div class="card"><div class="row"><input id="la" placeholder="Alamat wallet" size="46"><button class="b" onclick="lookup()">Cek</button></div></div>
@@ -70,7 +70,7 @@
     <div class="row"><input id="dm" placeholder="Mint token" size="46">
       <label class="lbl">Validasi <select id="dn"><option>5</option><option selected>10</option><option>15</option></select> pembeli pertama</label>
       <button class="b" id="dgo" onclick="runDiscover()">Cari early buyer</button><span class="lbl" id="dst"></span></div></div>
-  <div class="card"><div class="row"><b>Kandidat token</b><span class="lbl">naik terbesar 24 jam di antara token boost/profil terbaru DexScreener (gratis)</span><button class="b sm gray" onclick="loadCands()">Muat</button></div><table id="dct"></table></div>
+  <div class="card"><div class="row"><b>Kandidat token</b><span class="lbl">naik terbesar 24 jam di antara token boost/profil terbaru DexScreener (gratis)</span><button class="b sm gray" onclick="loadCands()">Muat</button></div><div class="tw"><table id="dct"></table></div></div>
   <div class="card" style="overflow-x:auto"><div id="dres" class="lbl">Belum ada hasil.</div></div>
 </section>
 <section id="ana" hidden>

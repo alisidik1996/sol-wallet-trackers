@@ -3,3 +3,4 @@ data/
 node_modules/
 docs/shots/
 _shot.ps1
+_*.js

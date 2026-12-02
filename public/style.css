@@ -23,7 +23,9 @@ button.b:hover{filter:brightness(1.1)}button.b:disabled{opacity:.5;cursor:wait}
 button.b.sm{padding:4px 10px;font-size:12px}
 button.b.gray{background:var(--card2);color:var(--mut)}button.b.red{background:var(--rbg);color:var(--r)}button.b.on{background:var(--gbg);color:var(--g)}
 table{width:100%;border-collapse:collapse;margin-top:8px}
-th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);font-size:13px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
+th.n,td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+th{white-space:nowrap}
 th{color:var(--mut);font-weight:500;font-size:12px}tr:last-child td{border-bottom:0}
 tbody tr:hover,table tr:not(:first-child):hover{background:rgba(255,255,255,.02)}
 tr.bad{background:var(--rbg)}

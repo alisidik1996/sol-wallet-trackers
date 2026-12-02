@@ -74,6 +74,17 @@ function showSec(mint){
   dialog({title:(m.symbol||sh(mint))+' · keamanan token',msg:lines.join('\n'),ok:'Tutup',cancel:null});
 }
 
+const NUMCOLS=new Set(['Jumlah','Jumlah token','Harga','Harga target','Modal','Nilai','PnL','SOL','Buy','Sell','Beli awal','Posisi tertutup','Win rate','Profit factor','Hold rata²','Rata² win','Rata² loss','24 jam','6 jam','MC','Likuiditas','#']);
+function alignTables(){
+  document.querySelectorAll('main table').forEach(tb=>{
+    const hr=[...tb.rows].find(r=>r.querySelector('th'));if(!hr)return;
+    const idx=[...hr.cells].map((c,i)=>NUMCOLS.has(c.textContent.trim())?i:-1).filter(i=>i>=0);
+    for(const r of tb.rows){if(r.cells.length!==hr.cells.length)continue;for(const i of idx)r.cells[i].classList.add('n')}
+  });
+}
+let alignT=null;
+new MutationObserver(()=>{clearTimeout(alignT);alignT=setTimeout(alignTables,30)}).observe(document.querySelector('main'),{childList:true,subtree:true});
+
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
   ['dash','wallets','hist','look','ana','disc'].forEach(t=>$('#'+t).hidden=t!==b.dataset.t);
@@ -155,13 +166,13 @@ async function lookup(){
   const chips=Object.entries(vc).sort((a,b)=>b[1]-a[1]).map(([v,n])=>`<span class="chip">${esc(v)} <b>${n}</b></span>`).join(' ');
   $('#lres').innerHTML=`<div class="card"><div class="lbl">Saldo</div><div class="big">${sol(r.sol)}</div><div class="sub">${usd(r.sol)}</div></div>
   <div class="card"><b>Buy / Sell memecoin</b> <span class="lbl">(${swaps.length} dari ${r.txs.length} transaksi terakhir)</span><div style="margin:8px 0">${chips}</div>
-  <table><tr><th>Waktu</th><th>Sisi</th><th>Token</th><th>Risiko</th><th>Jumlah token</th><th>SOL</th><th>Harga</th><th>Venue</th></tr>`+
+  <div class="tw"><table><tr><th>Waktu</th><th>Sisi</th><th>Token</th><th>Risiko</th><th>Jumlah token</th><th>SOL</th><th>Harga</th><th>Venue</th></tr>`+
   (swaps.map(t=>{const s=t.swap;return `<tr><td data-l="Waktu">${when(t.time)}</td>
    <td data-l="Sisi" class="${s.side==='buy'?'g':'r'}"><b>${s.side.toUpperCase()}</b></td>
    <td data-l="Token">${tok(s.mint)}</td><td data-l="Risiko">${sec(s.mint)}</td>
    <td data-l="Jumlah token">${num(s.tokenAmount)}</td><td data-l="SOL">${money(s.sol)}</td>
    <td data-l="Harga">${pxBoth(s.sol/s.tokenAmount)}</td>
-   <td data-l="Venue"><a target="_blank" href="https://solscan.io/tx/${esc(t.signature)}">${esc(s.venue||t.source||'lihat')}</a></td></tr>`}).join('')||'<tr><td colspan=8 class="lbl">Tidak ada buy/sell terdeteksi</td></tr>')+'</table></div>';
+   <td data-l="Venue"><a target="_blank" href="https://solscan.io/tx/${esc(t.signature)}">${esc(s.venue||t.source||'lihat')}</a></td></tr>`}).join('')||'<tr><td colspan=8 class="lbl">Tidak ada buy/sell terdeteksi</td></tr>')+'</table></div></div>';
 }
 let anaRows=[],anaSort='pnl';
 const dur=ms=>{if(ms==null)return '-';const m=ms/6e4;if(m<1)return Math.round(ms/1000)+' dtk';if(m<60)return Math.round(m)+' mnt';const h=m/60;return h<48?h.toFixed(1)+' jam':(h/24).toFixed(1)+' hari'};
@@ -326,9 +337,9 @@ async function runDiscover(){
   if(r.error){$('#dres').innerHTML='<span class="r">'+esc(r.error)+'</span>';return}
   discRows=r.rows;
   $('#dres').innerHTML=`<div style="margin-bottom:8px"><b>${r.totalBuyers}</b> pembeli awal ditemukan dari ${r.scannedTx} transaksi tertua; ${r.rows.length} divalidasi${r.unvalidated.length?', '+r.unvalidated.length+' belum divalidasi':''}.</div>
-  <table><tr><th>#</th><th>Wallet</th><th>Beli awal</th><th>Posisi tertutup</th><th>Win rate</th><th>Profit factor</th><th>PnL</th><th>Validasi</th><th></th></tr>`+
+  <div class="tw"><table><tr><th>#</th><th>Wallet</th><th>Beli awal</th><th>Posisi tertutup</th><th>Win rate</th><th>Profit factor</th><th>PnL</th><th>Validasi</th><th></th></tr>`+
   r.rows.map((x,i)=>x.error?`<tr><td>${x.rank}</td><td class="mono">${sh(x.address)}</td><td colspan=7 class="r">${esc(x.error)}</td></tr>`:
-   `<tr><td data-l="#">${x.rank}</td><td data-l="Wallet" class="mono"><a href="#" onclick="goLook('${esc(x.address)}');return false">${sh(x.address)}</a></td><td data-l="Beli awal">${x.sol.toFixed(3)} SOL</td><td data-l="Posisi tertutup">${x.closed}</td><td data-l="Win rate" class="${x.winRate==null?'':x.winRate>=0.5?'g':'r'}">${x.winRate==null?'-':(x.winRate*100).toFixed(0)+'%'}</td><td data-l="Profit factor">${x.profitFactor==null?'-':x.profitFactor>=99?'∞':x.profitFactor.toFixed(2)}</td><td data-l="PnL" class="${cls(x.pnl)}">${money(x.pnl,true)}</td><td data-l="Validasi"><span class="pill ${VER[x.verdict][1]}">${VER[x.verdict][0]}</span></td><td><button class="b sm" onclick="addDisc(${i})">Pantau</button></td></tr>`).join('')+'</table><div class="lbl" style="margin-top:8px">Early buyer sering adalah bot atau wallet sekali pakai; "Data kurang" berarti wallet belum punya 20 posisi tertutup di 100 transaksi terakhir. Uji lebih dalam di tab Analytics setelah dipantau.</div>';
+   `<tr><td data-l="#">${x.rank}</td><td data-l="Wallet" class="mono"><a href="#" onclick="goLook('${esc(x.address)}');return false">${sh(x.address)}</a></td><td data-l="Beli awal">${x.sol.toFixed(3)} SOL</td><td data-l="Posisi tertutup">${x.closed}</td><td data-l="Win rate" class="${x.winRate==null?'':x.winRate>=0.5?'g':'r'}">${x.winRate==null?'-':(x.winRate*100).toFixed(0)+'%'}</td><td data-l="Profit factor">${x.profitFactor==null?'-':x.profitFactor>=99?'∞':x.profitFactor.toFixed(2)}</td><td data-l="PnL" class="${cls(x.pnl)}">${money(x.pnl,true)}</td><td data-l="Validasi"><span class="pill ${VER[x.verdict][1]}">${VER[x.verdict][0]}</span></td><td><button class="b sm" onclick="addDisc(${i})">Pantau</button></td></tr>`).join('')+'</table></div><div class="lbl" style="margin-top:8px">Early buyer sering adalah bot atau wallet sekali pakai; "Data kurang" berarti wallet belum punya 20 posisi tertutup di 100 transaksi terakhir. Uji lebih dalam di tab Analytics setelah dipantau.</div>';
 }
 async function addDisc(i){
   const x=discRows[i];
