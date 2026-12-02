@@ -31,8 +31,8 @@ function tok(mint){
 // ---- info token saat entry ----
 const kfmt=n=>n==null?'-':'$'+(n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':n.toFixed(0));
 const ageFmt=ms=>{if(ms==null)return '-';const m=ms/6e4;return m<60?Math.round(m)+' mnt':m<2880?(m/60).toFixed(1)+' jam':(m/1440).toFixed(1)+' hari'};
-function entryInfo(i,mint){
-  if(!i)return '<span class="sub">memuat…</span>';
+function entryInfo(i,mint,ts){
+  if(!i)return ts&&Date.now()-ts<120000?'<span class="sub">memuat…</span>':'<span class="sub">-</span>'; // data entry hanya ada untuk trade baru
   const pump=(SEC[mint]||{}).pump;
   const st=i.migrated===true?'sudah migrasi':i.migrated===false?('bonding curve'+(pump&&!pump.complete?' '+pump.progress.toFixed(0)+'%':'')):(i.dex||'');
   return `<div>MC ${kfmt(i.mcap)} · Liq ${kfmt(i.liqUsd)}</div><div class="sub">umur ${ageFmt(i.ageMs)} · ${esc(st)}</div>`;
@@ -89,7 +89,8 @@ function render(s){
    <div class="card"><div class="lbl">PnL total</div><div class="big ${cls(pnl)}">${pnl>=0?'+':''}${sol(pnl)}</div><div class="sub ${cls(pnl)}">${usd(pnl)} · ${(pnl/s.startBalance*100).toFixed(1)}%</div></div>
    <div class="card"><div class="lbl">Jumlah trade (buy + sell)</div><div class="big">${ok.length}</div><div class="sub">${ok.filter(t=>t.side==='buy').length} buy · ${ok.filter(t=>t.side==='sell').length} sell · ${s.positions.length} posisi terbuka</div></div>`;
   $('#pos').innerHTML='<tr><th>Token</th><th>Jumlah</th><th>Harga</th><th>Modal</th><th>Nilai</th><th>PnL</th><th>Info entry</th><th>Risiko</th><th>Sumber</th></tr>'+
-    (s.positions.map(p=>`<tr><td data-l="Token">${tok(p.mint)}</td><td data-l="Jumlah">${p.amount.toLocaleString('en-US',{maximumSignificantDigits:6})}</td><td data-l="Harga">${pxBoth(p.lastPrice||0)}</td><td data-l="Modal">${money(p.costSol)}</td><td data-l="Nilai">${money(p.value)}</td><td data-l="PnL" class="${cls(p.pnl)}">${money(p.pnl,true)}<div class="sub ${cls(p.pnl)}">${p.costSol?(p.pnl/p.costSol*100).toFixed(1)+'%':''}${p.bought&&p.lastPrice?` · ${(p.lastPrice/(p.spent/p.bought)).toFixed(2)}x`:''}</div>${p.tp1||p.tp2?`<div class="sub">TP ${p.tp1?'✓':'·'}${p.tp2?'✓':'·'}</div>`:''}</td><td data-l="Info entry">${entryInfo(p.entryInfo,p.mint)}</td><td data-l="Risiko">${sec(p.mint)}${p.signal?'<div class="r" title="Dev/holder besar menjual">⚠ sinyal jual</div>':''}</td><td data-l="Sumber">${esc(wl[p.source]||sh(p.source))}</td></tr>`).join('')||'<tr><td colspan=9 class="lbl">Belum ada posisi</td></tr>');
+    (s.positions.map(p=>`<tr><td data-l="Token">${tok(p.mint)}</td><td data-l="Jumlah">${p.amount.toLocaleString('en-US',{maximumSignificantDigits:6})}</td><td data-l="Harga">${pxBoth(p.lastPrice||0)}</td><td data-l="Modal">${money(p.costSol)}</td><td data-l="Nilai">${money(p.value)}</td><td data-l="PnL" class="${cls(p.pnl)}">${money(p.pnl,true)}<div class="sub ${cls(p.pnl)}">${p.costSol?(p.pnl/p.costSol*100).toFixed(1)+'%':''}${p.bought&&p.lastPrice?` · ${(p.lastPrice/(p.spent/p.bought)).toFixed(2)}x`:''}</div>${p.tp1||p.tp2?`<div class="sub">TP ${p.tp1?'✓':'·'}${p.tp2?'✓':'·'}</div>`:''}</td><td data-l="Info entry">${entryInfo(p.entryInfo,p.mint,p.openedAt)}</td><td data-l="Risiko">${sec(p.mint)}${p.signal?'<div class="r" title="Dev/holder besar menjual">⚠ sinyal jual</div>':''}</td><td data-l="Sumber">${esc(wl[p.source]||sh(p.source))}</td></tr>`).join('')||'<tr><td colspan=9 class="lbl">Belum ada posisi</td></tr>');
+  syncWalletFilter();
   const sg=(s.signals||[]).slice(0,8);
   $('#sigs').innerHTML=sg.length?sg.map(x=>`<div class="sig ${x.kind}"><span class="sub">${when(x.t)}</span> <b>${esc((TOK[x.mint]||{}).symbol||sh(x.mint))}</b> ${esc(x.text)}${s.positions.some(p=>p.mint===x.mint)?' <span class="chip">posisi masih terbuka</span>':''}</div>`).join(''):'<span class="sub">Belum ada sinyal.</span>';
   if(!settingsLoaded){$('#sb').value=s.settings.buySol;$('#sf').value=s.settings.feePct;const rk=s.settings.risk;$('#re').checked=rk.enabled;$('#rp').value=rk.maxPosPct;$('#ro').value=rk.maxOpen;$('#rd').value=rk.dailyLossPct;const e=s.settings.exit;$('#xe').checked=e.enabled;$('#x1').value=e.tp1x;$('#p1').value=e.tp1pct;$('#x2').value=e.tp2x;$('#p2').value=e.tp2pct;$('#xs').value=e.slPct;$('#xf').checked=e.followSell;settingsLoaded=true}
@@ -98,7 +99,7 @@ function render(s){
      <td data-l="Copytrade"><button class="b sm ${w.copy?'on':'gray'}" onclick="toggle('${esc(w.address)}')">${w.copy?'AKTIF':'MATI'}</button></td>
      <td><button class="b sm red" onclick="del('${esc(w.address)}')">Hapus</button></td></tr>`).join('')||'<tr><td colspan=4 class="lbl">Belum ada wallet</td></tr>');
   $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Risiko</th><th>Info entry</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
-    (s.trades.map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Risiko">${sec(t.mint)}</td><td data-l="Info entry">${t.side==='buy'&&t.status==='ok'?entryInfo(t.info,t.mint):'-'}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${esc(t.status)}${t.reason?`<div class="sub">${esc(t.reason)}</div>`:''}</td></tr>`).join('')||'<tr><td colspan=11 class="lbl">Belum ada trade</td></tr>');
+    (filteredTrades().map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Risiko">${sec(t.mint)}</td><td data-l="Info entry">${t.side==='buy'&&t.status==='ok'?entryInfo(t.info,t.mint,t.time):'-'}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${esc(t.status)}${t.reason?`<div class="sub">${esc(t.reason)}</div>`:''}</td></tr>`).join('')||'<tr><td colspan=11 class="lbl">Tidak ada trade yang cocok</td></tr>');
   drawPnl();
   if(!eqStarted){eqStarted=true;drawEquity()}
 }
@@ -227,6 +228,42 @@ function paintLive(){
   $('#live span').textContent=ok?`Live · update ${hh} (${age} dtk lalu)`:(lastMsg?`Terputus · data terakhir ${hh} (${age} dtk lalu)`:'Menghubungkan…');
 }
 setInterval(paintLive,1000);
+// ---- filter, cari, dan export riwayat ----
+function filteredTrades(){
+  const q=($('#hq').value||'').trim().toLowerCase(),w=$('#hw').value,sd=$('#hs').value,st=$('#hx').value;
+  const all=S?S.trades:[];
+  const out=all.filter(t=>{
+    if(w&&t.wallet!==w)return false;
+    if(sd&&t.side!==sd)return false;
+    if(st==='ok'&&t.status!=='ok')return false;
+    if(st==='skip'&&!t.status.startsWith('skip'))return false;
+    if(q){const m=TOK[t.mint]||{};if(![m.symbol,m.name,t.mint,t.label,t.wallet].some(x=>(x||'').toLowerCase().includes(q)))return false}
+    return true;
+  });
+  $('#hc').textContent=out.length===all.length?`${all.length} trade`:`${out.length} dari ${all.length} trade`;
+  return out;
+}
+function applyFilter(){if(S)render(S)}
+function syncWalletFilter(){
+  const sel=$('#hw'),cur=sel.value,ws=S.wallets.map(w=>w.address+'|'+w.label).join(',');
+  if(sel.dataset.ws===ws)return;sel.dataset.ws=ws;
+  sel.innerHTML='<option value="">Semua wallet</option>'+S.wallets.map(w=>`<option value="${esc(w.address)}">${esc(w.label)}</option>`).join('');
+  sel.value=cur;
+}
+// Sel teks yang diawali = + - @ diberi tanda kutip agar tidak dieksekusi sebagai rumus di Excel/Sheets
+const csvText=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+function exportCsv(){
+  const rows=filteredTrades();
+  const head=['waktu','wallet','alamat_wallet','sisi','token','mint','venue','sol','usd','harga_sol','harga_usd','pnl_sol','pnl_usd','status','alasan','signature'];
+  const num=n=>n==null?'':String(n);
+  const lines=[head.join(',')].concat(rows.map(t=>{const m=TOK[t.mint]||{};return [
+    csvText(new Date(t.time).toISOString()),csvText(t.label),csvText(t.wallet),csvText(t.side),csvText(m.symbol||''),csvText(t.mint),csvText(t.venue||''),
+    num(t.sol),SOLUSD?num((t.sol||0)*SOLUSD):'',num(t.price),SOLUSD?num(t.price*SOLUSD):'',num(t.pnl),t.pnl!=null&&SOLUSD?num(t.pnl*SOLUSD):'',csvText(t.status),csvText(t.reason||''),csvText(t.signature)].join(',')}));
+  const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='riwayat-trade-'+new Date().toISOString().slice(0,10)+'.csv';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
 // ---- cari wallet baru ----
 let discRows=[];
 async function loadCands(){

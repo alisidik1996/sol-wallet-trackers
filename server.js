@@ -522,7 +522,7 @@ function copy(wallet, tx, sw) {
     if (spend <= 0.0001) return skip('saldo habis / batas ukuran posisi');
     const amount = (spend * (1 - fee)) / price;
     state.balance -= spend;
-    const p = state.positions[sw.mint] || { mint: sw.mint, symbol: sw.mint.slice(0, 4), amount: 0, costSol: 0, source: wallet.address };
+    const p = state.positions[sw.mint] || { mint: sw.mint, symbol: sw.mint.slice(0, 4), amount: 0, costSol: 0, source: wallet.address, openedAt: Date.now() };
     p.amount += amount; p.costSol += spend; p.lastPrice = price;
     p.bought = (p.bought || 0) + amount; p.spent = (p.spent || 0) + spend; // untuk harga entry rata-rata dan porsi take profit
     state.positions[sw.mint] = p;
