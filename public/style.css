@@ -55,3 +55,25 @@ sub{font-size:.7em}
 .ti img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .tn{display:flex;flex-direction:column;min-width:0}.tn .sub{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chip{display:inline-block;background:var(--pl);color:#cfc8ff;border-radius:999px;padding:2px 10px;font-size:12px;margin:0 4px 4px 0}
+
+/* ---- HP: tabel jadi kartu per baris ---- */
+@media (max-width:760px){
+  header{padding:12px 14px;gap:10px;flex-wrap:wrap}.hd{display:none}
+  .live{font-size:11px;padding:4px 10px;margin-left:0}
+  main{padding:14px 10px}
+  .card{padding:12px}.big{font-size:19px}
+  .grid{grid-template-columns:1fr 1fr;gap:10px}
+  .grid2{grid-template-columns:1fr}
+  .chartbox{height:200px}
+  table,tbody{display:block;width:100%}
+  tr:first-child:has(th){display:none}
+  tr{display:block;border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:10px 0;background:var(--bg2)}
+  td{display:grid;grid-template-columns:minmax(84px,38%) 1fr;column-gap:12px;align-items:center;text-align:right;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.04);min-width:0;overflow-wrap:anywhere}
+  td:last-child{border-bottom:0}
+  td[data-l]::before{content:attr(data-l);grid-row:1/span 4;color:var(--mut);font-size:12px;text-align:left}
+  td:not([data-l]),td[colspan]{display:block;text-align:left}
+  .tok{justify-self:end;text-align:left}
+  .live{white-space:normal}
+  #anat tr.bad{border-color:rgba(255,93,115,.5)}
+  .row input{flex:1 1 140px;min-width:0}
+}
