@@ -15,7 +15,7 @@ const KEY = process.env.HELIUS_API_KEY;
 const PORT = process.env.PORT || 3000;
 const POLL_MS = 15000;
 const WSOL = 'So11111111111111111111111111111111111111112';
-const DATA = path.join(__dirname, 'data', 'sim.json');
+const DATA = process.env.DATA_FILE || path.join(__dirname, 'data', 'sim.json');
 
 // ---- state ----
 const fresh = () => ({

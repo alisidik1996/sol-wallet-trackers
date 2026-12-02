@@ -1,5 +1,6 @@
 const $=s=>document.querySelector(s);
 let S=null,TOK={},SOLUSD=0;
+let cEq=null,cPnl=null,pnlKey='',eqStarted=false;
 const sol=n=>(n??0).toFixed(4)+' SOL';
 const cls=n=>n>=0?'g':'r';
 const sh=a=>a.slice(0,4)+'…'+a.slice(-4);
@@ -53,6 +54,8 @@ function render(s){
      <td><button class="b sm red" onclick="del('${esc(w.address)}')">Hapus</button></td></tr>`).join('')||'<tr><td colspan=4 class="lbl">Belum ada wallet</td></tr>');
   $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
     (s.trades.map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${esc(t.status)}</td></tr>`).join('')||'<tr><td colspan=9 class="lbl">Belum ada trade</td></tr>');
+  drawPnl();
+  if(!eqStarted){eqStarted=true;drawEquity()}
 }
 async function addWallet(){const r=await api('/api/wallets',{address:$('#wa').value.trim(),label:$('#wl').value.trim()});if(r.error)alert(r.error);else{$('#wa').value=$('#wl').value='';refresh()}}
 const toggle=async a=>{await api('/api/wallets/toggle',{address:a});refresh()};
@@ -104,6 +107,37 @@ async function runAnalytics(){
   }
   $('#anas').textContent='Selesai'; $('#anab').disabled=false;
 }
+// ---- grafik (Chart.js) ----
+
+const axis={grid:{color:'rgba(255,255,255,.05)'},ticks:{color:'#8591a8',maxTicksLimit:6}};
+const baseOpt={responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:false}},scales:{x:axis,y:axis}};
+async function drawEquity(){
+  if(typeof Chart==='undefined'){$('#eEq').textContent='Chart.js gagal dimuat (cek koneksi internet)';return}
+  let h;try{h=await api('/api/history')}catch{$('#eEq').textContent='Gagal memuat riwayat ekuitas';return}
+  const pts=[...h.equity];
+  if(S)pts.push({t:S.now||Date.now(),equity:S.equity});
+  $('#eEq').textContent=pts.length<3?'Menunggu data... titik baru tercatat tiap 1 menit':'';
+  const up=pts.length&&pts.at(-1).equity>=h.start;
+  const col=up?'#22d39a':'#ff5d73';
+  const data={labels:pts.map(p=>new Date(p.t).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})),datasets:[{data:pts.map(p=>p.equity),borderColor:col,backgroundColor:up?'rgba(34,211,154,.12)':'rgba(255,93,115,.12)',fill:true,pointRadius:0,borderWidth:2,tension:.25}]};
+  const opt={...baseOpt,plugins:{...baseOpt.plugins,tooltip:{callbacks:{label:c=>`${c.parsed.y.toFixed(4)} SOL${SOLUSD?` (${usd(c.parsed.y)})`:''}`}}}};
+  if(cEq){cEq.data=data;cEq.options=opt;cEq.update()}else cEq=new Chart($('#cEq'),{type:'line',data,options:opt});
+}
+function drawPnl(){
+  if(typeof Chart==='undefined'||!S)return;
+  const sells=S.trades.filter(t=>t.side==='sell'&&t.pnl!=null).slice().reverse();
+  const key=sells.length+':'+(sells.at(-1)?.signature||'');
+  if(key===pnlKey)return;pnlKey=key;
+  $('#ePnl').textContent=sells.length?'':'Belum ada trade yang ditutup';
+  let c=0;const cum=sells.map(t=>(c+=t.pnl));
+  const data={labels:sells.map(t=>new Date(t.time).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})),datasets:[
+    {type:'bar',data:sells.map(t=>t.pnl),backgroundColor:sells.map(t=>t.pnl>=0?'rgba(34,211,154,.75)':'rgba(255,93,115,.75)'),borderRadius:3,order:2},
+    {type:'line',data:cum,borderColor:'#8b7bff',pointRadius:0,borderWidth:2,tension:.2,order:1}]};
+  const opt={...baseOpt,plugins:{...baseOpt.plugins,tooltip:{callbacks:{label:x=>`${x.dataset.type==='line'?'Kumulatif':'PnL'}: ${x.parsed.y.toFixed(4)} SOL`}}}};
+  if(cPnl){cPnl.data=data;cPnl.options=opt;cPnl.update()}else cPnl=new Chart($('#cPnl'),{type:'bar',data,options:opt});
+}
+setInterval(drawEquity,30000);
+
 const es=new EventSource('/api/stream');
 es.onmessage=e=>render(JSON.parse(e.data));
 refresh();
