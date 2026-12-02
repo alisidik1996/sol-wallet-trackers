@@ -357,7 +357,8 @@ http.createServer(async (req, res) => {
     // static
     const file = path.join(__dirname, 'public', url.pathname === '/' ? 'index.html' : path.normalize(url.pathname).replace(/^(\.\.[\\/])+/, ''));
     if (!file.startsWith(path.join(__dirname, 'public')) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('Not found'); }
-    res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain' });
+    const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
+    res.writeHead(200, { 'content-type': types[path.extname(file)] || 'text/plain' });
     res.end(fs.readFileSync(file));
   } catch (e) { send(res, 500, { error: e.message }); }
 }).listen(PORT, () => console.log(`Wallet Tracker jalan di http://localhost:${PORT}${KEY ? '' : '  (HELIUS_API_KEY belum diisi di .env)'}`));
