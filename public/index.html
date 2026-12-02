@@ -50,12 +50,12 @@
 </section>
 
 <section id="hist" hidden>
-  <div class="card"><div class="row">
+  <div class="card"><div class="row" style="margin-bottom:12px"><b style="font-size:16px">Riwayat trade</b><span class="lbl" id="hc"></span></div><div class="row">
     <input id="hq" placeholder="Cari token, mint, atau wallet…" size="30" oninput="applyFilter()">
     <select id="hw" onchange="applyFilter()"><option value="">Semua wallet</option></select>
+    <select id="hk" onchange="applyFilter()"><option value="">Semua token</option></select>
     <select id="hs" onchange="applyFilter()"><option value="">Buy + Sell</option><option value="buy">Buy saja</option><option value="sell">Sell saja</option></select>
     <select id="hx" onchange="applyFilter()"><option value="">Semua status</option><option value="ok">Berhasil</option><option value="skip">Dilewati (skip)</option></select>
-    <span class="lbl" id="hc"></span>
     <button class="b sm gray" style="margin-left:auto" onclick="exportCsv()">Export CSV</button></div></div>
   <div class="card"><div class="tw"><table id="ht"></table></div></div></section>
 
