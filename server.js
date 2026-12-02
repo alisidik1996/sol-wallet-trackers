@@ -25,6 +25,8 @@ const fresh = () => ({
   positions: {},    // mint -> {mint,symbol,amount,costSol,source,lastPrice}
   trades: [],       // riwayat simulasi
   seen: {},         // signature -> true
+  tokens: {},       // mint -> {symbol,name,image} (metadata untuk tampilan)
+  equityHistory: [], // [{t,equity,balance}] untuk grafik
 });
 let state = fresh();
 if (fs.existsSync(DATA)) try { state = { ...fresh(), ...JSON.parse(fs.readFileSync(DATA, 'utf8')) }; } catch {}
@@ -169,9 +171,44 @@ async function prefetchPrices(mints) {
         const m = p.baseToken.address;
         if (!best[m] || (p.liquidity?.usd || 0) > (best[m].liquidity?.usd || 0)) best[m] = p;
       }
-      for (const [m, p] of Object.entries(best)) priceCache[m] = { t: Date.now(), priceSol: Number(p.priceNative), symbol: p.baseToken.symbol };
+      for (const [m, p] of Object.entries(best)) {
+        priceCache[m] = { t: Date.now(), priceSol: Number(p.priceNative), symbol: p.baseToken.symbol };
+        state.tokens[m] = { symbol: p.baseToken.symbol, name: p.baseToken.name, image: p.info?.imageUrl || state.tokens[m]?.image || null };
+      }
     } catch {}
   }
+}
+// Metadata (nama, simbol, ikon) token yang belum dikenal; diambil sekali lalu disimpan
+const metaTried = new Set();
+async function ensureMeta(mints) {
+  const miss = [...new Set(mints)].filter(m => m && !state.tokens[m] && !metaTried.has(m));
+  for (let i = 0; i < miss.length; i += 30) {
+    const chunk = miss.slice(i, i + 30);
+    chunk.forEach(m => metaTried.add(m));
+    try {
+      const j = await (await fetch(`https://api.dexscreener.com/latest/dex/tokens/${chunk.join(',')}`)).json();
+      const best = {};
+      for (const p of j.pairs || []) {
+        if (p.chainId !== 'solana') continue;
+        const m = p.baseToken.address;
+        if (!best[m] || (p.liquidity?.usd || 0) > (best[m].liquidity?.usd || 0)) best[m] = p;
+      }
+      for (const [m, p] of Object.entries(best)) state.tokens[m] = { symbol: p.baseToken.symbol, name: p.baseToken.name, image: p.info?.imageUrl || null };
+    } catch {}
+  }
+}
+// Kurs SOL/USD dari pair SOL paling likuid (cache 30 detik)
+let solUsd = { v: 0, t: 0 };
+async function getSolUsd() {
+  if (Date.now() - solUsd.t < 30000) return solUsd.v;
+  solUsd.t = Date.now();
+  try {
+    const j = await (await fetch(`https://api.dexscreener.com/latest/dex/tokens/${WSOL}`)).json();
+    const ps = (j.pairs || []).filter(p => p.baseToken.address === WSOL && p.priceUsd);
+    ps.sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0));
+    if (ps[0]) solUsd.v = Number(ps[0].priceUsd);
+  } catch {}
+  return solUsd.v;
 }
 
 // ---- copytrade ----
@@ -230,12 +267,23 @@ function broadcast() {
     try { const data = JSON.stringify(await snapshot()); for (const c of clients) c.write(`data: ${data}\n\n`); } catch {}
   }, 300);
 }
+// Catat ekuitas tiap 60 detik untuk grafik (maks ~7 hari)
+setInterval(async () => {
+  try {
+    const s = await snapshot();
+    state.equityHistory.push({ t: Date.now(), equity: s.equity, balance: s.balance });
+    if (state.equityHistory.length > 10000) state.equityHistory.splice(0, state.equityHistory.length - 10000);
+    save();
+  } catch {}
+}, 60000);
 setInterval(broadcast, 3000); // juga menyegarkan harga DexScreener (cadangan)
 
 async function snapshot() {
   let value = 0;
   const positions = [];
   await prefetchPrices(Object.keys(state.positions));
+  await ensureMeta([...Object.keys(state.positions), ...state.trades.slice(0, 150).map(t => t.mint)]);
+  const usd = await getSolUsd();
   for (const p of Object.values(state.positions)) {
     const info = await tokenInfo(p.mint);
     if (info) { p.symbol = info.symbol; p.lastPrice = info.priceSol; }
@@ -243,7 +291,7 @@ async function snapshot() {
     value += v;
     positions.push({ ...p, value: v, pnl: v - p.costSol });
   }
-  return { ...state, seen: undefined, positions, equity: state.balance + value, hasKey: !!KEY, lastError };
+  return { ...state, seen: undefined, equityHistory: undefined, solUsd: usd, now: Date.now(), positions, equity: state.balance + value, hasKey: !!KEY, lastError };
 }
 
 // ---- http ----
@@ -255,6 +303,7 @@ http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/api/state') return send(res, 200, await snapshot());
+    if (url.pathname === '/api/history') return send(res, 200, { equity: state.equityHistory, start: state.startBalance });
     if (url.pathname === '/api/stream') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       clients.add(res); req.on('close', () => clients.delete(res));
@@ -275,7 +324,8 @@ http.createServer(async (req, res) => {
       if (!validAddr(a)) return send(res, 400, { error: 'Alamat tidak valid' });
       const [bal, txs] = await Promise.all([rpc('getBalance', [a]), enhancedTxs(a, 100)]);
       const items = txs.map(t => ({ signature: t.signature, time: t.timestamp * 1000, type: t.type, source: t.source, description: t.description, swap: parseSwap(t, a) }));
-      return send(res, 200, { address: a, sol: bal.value / 1e9, txs: items });
+      await ensureMeta(items.filter(t => t.swap).map(t => t.swap.mint));
+      return send(res, 200, { address: a, sol: bal.value / 1e9, txs: items, tokens: state.tokens, solUsd: await getSolUsd() });
     }
     if (url.pathname === '/api/wallets' && req.method === 'POST') {
       const b = await body(req);
@@ -300,7 +350,7 @@ http.createServer(async (req, res) => {
       save(); return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/reset' && req.method === 'POST') {
-      const keep = { wallets: state.wallets.map(w => ({ ...w, copy: false })), settings: state.settings };
+      const keep = { wallets: state.wallets.map(w => ({ ...w, copy: false })), settings: state.settings, tokens: state.tokens };
       state = { ...fresh(), ...keep }; save(); return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/poll' && req.method === 'POST') { await poll(); return send(res, 200, { ok: true }); }
