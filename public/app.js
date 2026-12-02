@@ -11,13 +11,20 @@ const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/j
 const usd=n=>SOLUSD?(n<0?'-':'')+'$'+Math.abs(n*SOLUSD).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'';
 // SOL di atas, USD kecil di bawah; signed=true menambah tanda +
 const money=(n,signed)=>`<div>${signed&&n>=0?'+':''}${sol(n)}</div><div class="sub">${usd(n)}</div>`;
-// Harga kecil tanpa notasi eksponen: 0.0₅1234 (angka subscript = jumlah nol setelah koma)
+// Format angka tunggal: pemisah ribuan, desimal biasa, tanpa notasi eksponen.
+// num: jumlah/umum (>=1000 tanpa desimal, >=1 maks 2 desimal, <1 maks 4 desimal)
+const num=n=>{
+  if(n==null||isNaN(n))return '-';
+  const a=Math.abs(n);
+  return n.toLocaleString('en-US',{maximumFractionDigits:a>=1000?0:a>=1?2:4});
+};
+// px: harga. >=1 maks 4 desimal; <1 ditampilkan 4 angka signifikan pertama sebagai desimal biasa (0.00000002)
 function px(n){
   if(!n)return '0';
-  if(n>=1)return n.toLocaleString('en-US',{maximumSignificantDigits:6});
-  const z=Math.floor(-Math.log10(n));
-  const sig=String(Math.round(n*10**(z+4))).padStart(4,'0').slice(0,4);
-  return z>=4?`0.0<sub>${z}</sub>${sig}`:n.toFixed(z+4);
+  const a=Math.abs(n);
+  if(a>=1)return n.toLocaleString('en-US',{maximumFractionDigits:a>=1000?2:4});
+  const z=Math.floor(-Math.log10(a));
+  return n.toFixed(Math.min(z+4,20)).replace(/0+$/,'').replace(/\.$/,'');
 }
 const pxBoth=n=>`<div class="mono">${px(n)} SOL</div>${SOLUSD?`<div class="sub mono">$${px(n*SOLUSD)}</div>`:''}`;
 const when=ms=>{const d=new Date(ms);return d.toLocaleDateString('id-ID',{day:'2-digit',month:'short'})+' '+d.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',second:'2-digit'})};
@@ -89,7 +96,7 @@ function render(s){
    <div class="card"><div class="lbl">PnL total</div><div class="big ${cls(pnl)}">${pnl>=0?'+':''}${sol(pnl)}</div><div class="sub ${cls(pnl)}">${usd(pnl)} · ${(pnl/s.startBalance*100).toFixed(1)}%</div></div>
    <div class="card"><div class="lbl">Jumlah trade (buy + sell)</div><div class="big">${ok.length}</div><div class="sub">${ok.filter(t=>t.side==='buy').length} buy · ${ok.filter(t=>t.side==='sell').length} sell · ${s.positions.length} posisi terbuka</div></div>`;
   $('#pos').innerHTML='<tr><th>Token</th><th>Jumlah</th><th>Harga</th><th>Modal</th><th>Nilai</th><th>PnL</th><th>Info entry</th><th>Risiko</th><th>Sumber</th></tr>'+
-    (s.positions.map(p=>`<tr><td data-l="Token">${tok(p.mint)}</td><td data-l="Jumlah">${p.amount.toLocaleString('en-US',{maximumSignificantDigits:6})}</td><td data-l="Harga">${pxBoth(p.lastPrice||0)}</td><td data-l="Modal">${money(p.costSol)}</td><td data-l="Nilai">${money(p.value)}</td><td data-l="PnL" class="${cls(p.pnl)}">${money(p.pnl,true)}<div class="sub ${cls(p.pnl)}">${p.costSol?(p.pnl/p.costSol*100).toFixed(1)+'%':''}${p.bought&&p.lastPrice?` · ${(p.lastPrice/(p.spent/p.bought)).toFixed(2)}x`:''}</div>${p.tp1||p.tp2?`<div class="sub">TP ${p.tp1?'✓':'·'}${p.tp2?'✓':'·'}</div>`:''}</td><td data-l="Info entry">${entryInfo(p.entryInfo,p.mint,p.openedAt)}</td><td data-l="Risiko">${sec(p.mint)}${p.signal?'<div class="r" title="Dev/holder besar menjual">⚠ sinyal jual</div>':''}</td><td data-l="Sumber">${esc(wl[p.source]||sh(p.source))}</td></tr>`).join('')||'<tr><td colspan=9 class="lbl">Belum ada posisi</td></tr>');
+    (s.positions.map(p=>`<tr><td data-l="Token">${tok(p.mint)}</td><td data-l="Jumlah">${num(p.amount)}</td><td data-l="Harga">${pxBoth(p.lastPrice||0)}</td><td data-l="Modal">${money(p.costSol)}</td><td data-l="Nilai">${money(p.value)}</td><td data-l="PnL" class="${cls(p.pnl)}">${money(p.pnl,true)}<div class="sub ${cls(p.pnl)}">${p.costSol?(p.pnl/p.costSol*100).toFixed(1)+'%':''}${p.bought&&p.lastPrice?` · ${(p.lastPrice/(p.spent/p.bought)).toFixed(2)}x`:''}</div>${p.tp1||p.tp2?`<div class="sub">TP ${p.tp1?'✓':'·'}${p.tp2?'✓':'·'}</div>`:''}</td><td data-l="Info entry">${entryInfo(p.entryInfo,p.mint,p.openedAt)}</td><td data-l="Risiko">${sec(p.mint)}${p.signal?'<div class="r" title="Dev/holder besar menjual">⚠ sinyal jual</div>':''}</td><td data-l="Sumber">${esc(wl[p.source]||sh(p.source))}</td></tr>`).join('')||'<tr><td colspan=9 class="lbl">Belum ada posisi</td></tr>');
   syncWalletFilter();
   const sg=(s.signals||[]).slice(0,8);
   $('#sigs').innerHTML=sg.length?sg.map(x=>`<div class="sig ${x.kind}"><span class="sub">${when(x.t)}</span> <b>${esc((TOK[x.mint]||{}).symbol||sh(x.mint))}</b> ${esc(x.text)}${s.positions.some(p=>p.mint===x.mint)?' <span class="chip">posisi masih terbuka</span>':''}</div>`).join(''):'<span class="sub">Belum ada sinyal.</span>';
@@ -152,7 +159,7 @@ async function lookup(){
   (swaps.map(t=>{const s=t.swap;return `<tr><td data-l="Waktu">${when(t.time)}</td>
    <td data-l="Sisi" class="${s.side==='buy'?'g':'r'}"><b>${s.side.toUpperCase()}</b></td>
    <td data-l="Token">${tok(s.mint)}</td><td data-l="Risiko">${sec(s.mint)}</td>
-   <td data-l="Jumlah token">${s.tokenAmount.toLocaleString('en-US',{maximumFractionDigits:2})}</td><td data-l="SOL">${money(s.sol)}</td>
+   <td data-l="Jumlah token">${num(s.tokenAmount)}</td><td data-l="SOL">${money(s.sol)}</td>
    <td data-l="Harga">${pxBoth(s.sol/s.tokenAmount)}</td>
    <td data-l="Venue"><a target="_blank" href="https://solscan.io/tx/${esc(t.signature)}">${esc(s.venue||t.source||'lihat')}</a></td></tr>`}).join('')||'<tr><td colspan=8 class="lbl">Tidak ada buy/sell terdeteksi</td></tr>')+'</table></div>';
 }
