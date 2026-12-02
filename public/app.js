@@ -1,9 +1,32 @@
 const $=s=>document.querySelector(s);
+let S=null,TOK={},SOLUSD=0;
 const sol=n=>(n??0).toFixed(4)+' SOL';
 const cls=n=>n>=0?'g':'r';
 const sh=a=>a.slice(0,4)+'…'+a.slice(-4);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json());
+
+// ---- format angka ----
+const usd=n=>SOLUSD?(n<0?'-':'')+'$'+Math.abs(n*SOLUSD).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'';
+// SOL di atas, USD kecil di bawah; signed=true menambah tanda +
+const money=(n,signed)=>`<div>${signed&&n>=0?'+':''}${sol(n)}</div><div class="sub">${usd(n)}</div>`;
+// Harga kecil tanpa notasi eksponen: 0.0₅1234 (angka subscript = jumlah nol setelah koma)
+function px(n){
+  if(!n)return '0';
+  if(n>=1)return n.toLocaleString('en-US',{maximumSignificantDigits:6});
+  const z=Math.floor(-Math.log10(n));
+  const sig=String(Math.round(n*10**(z+4))).padStart(4,'0').slice(0,4);
+  return z>=4?`0.0<sub>${z}</sub>${sig}`:n.toFixed(z+4);
+}
+const pxBoth=n=>`<div class="mono">${px(n)} SOL</div>${SOLUSD?`<div class="sub mono">$${px(n*SOLUSD)}</div>`:''}`;
+const when=ms=>{const d=new Date(ms);return d.toLocaleDateString('id-ID',{day:'2-digit',month:'short'})+' '+d.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',second:'2-digit'})};
+// Ikon + simbol + nama token (huruf awal tampil bila gambar gagal dimuat)
+function tok(mint){
+  const m=TOK[mint]||{};const sym=m.symbol||sh(mint);
+  const img=m.image?m.image.replace(/width=\d+/,'width=64').replace(/height=\d+/,'height=64'):'';
+  return `<a class="tok" target="_blank" href="https://dexscreener.com/solana/${esc(mint)}"><span class="ti"><span class="tl">${esc(sym[0]||'?')}</span>${img?`<img src="${esc(img)}" loading="lazy" alt="" onerror="this.remove()">`:''}</span><span class="tn"><b>${esc(sym)}</b><span class="sub">${esc(m.name||sh(mint))}</span></span></a>`;
+}
+
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
   ['dash','wallets','hist','look','ana'].forEach(t=>$('#'+t).hidden=t!==b.dataset.t);
@@ -11,22 +34,25 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
 let settingsLoaded=false;
 async function refresh(){render(await api('/api/state'))}
 function render(s){
+  S=s;TOK=s.tokens||{};SOLUSD=s.solUsd||0;
+  const wl=Object.fromEntries(s.wallets.map(w=>[w.address,w.label]));
   $('#warn').innerHTML=(!s.hasKey?'<div class="warn">HELIUS_API_KEY belum diisi. Buat file <b>.env</b> berisi <code>HELIUS_API_KEY=kunci_anda</code> lalu restart server.</div>':'')+(s.lastError?`<div class="warn">Error Helius: ${esc(s.lastError)}</div>`:'');
   const pnl=s.equity-s.startBalance;
+  const ok=s.trades.filter(t=>t.status==='ok');
   $('#stats').innerHTML=`
-   <div class="card"><div class="lbl">Saldo SOL</div><div class="big">${sol(s.balance)}</div></div>
-   <div class="card"><div class="lbl">Total ekuitas</div><div class="big">${sol(s.equity)}</div></div>
-   <div class="card"><div class="lbl">PnL total</div><div class="big ${cls(pnl)}">${pnl>=0?'+':''}${sol(pnl)} (${(pnl/s.startBalance*100).toFixed(1)}%)</div></div>
-   <div class="card"><div class="lbl">Jumlah trade (buy + sell)</div><div class="big">${s.trades.filter(t=>t.status==='ok').length}</div><div class="lbl">${s.trades.filter(t=>t.status==='ok'&&t.side==='buy').length} buy · ${s.trades.filter(t=>t.status==='ok'&&t.side==='sell').length} sell · ${s.positions.length} posisi terbuka</div></div>`;
-  $('#pos').innerHTML='<tr><th>Token</th><th>Jumlah</th><th>Modal</th><th>Nilai</th><th>PnL</th><th>Sumber</th></tr>'+
-    (s.positions.map(p=>`<tr><td><a target="_blank" href="https://dexscreener.com/solana/${esc(p.mint)}">${esc(p.symbol)}</a></td><td>${p.amount.toPrecision(6)}</td><td>${sol(p.costSol)}</td><td>${sol(p.value)}</td><td class="${cls(p.pnl)}">${sol(p.pnl)}</td><td class="mono">${sh(p.source)}</td></tr>`).join('')||'<tr><td colspan=6 class="lbl">Belum ada posisi</td></tr>');
+   <div class="card"><div class="lbl">Saldo SOL</div><div class="big">${sol(s.balance)}</div><div class="sub">${usd(s.balance)}</div></div>
+   <div class="card"><div class="lbl">Total ekuitas</div><div class="big">${sol(s.equity)}</div><div class="sub">${usd(s.equity)}</div></div>
+   <div class="card"><div class="lbl">PnL total</div><div class="big ${cls(pnl)}">${pnl>=0?'+':''}${sol(pnl)}</div><div class="sub ${cls(pnl)}">${usd(pnl)} · ${(pnl/s.startBalance*100).toFixed(1)}%</div></div>
+   <div class="card"><div class="lbl">Jumlah trade (buy + sell)</div><div class="big">${ok.length}</div><div class="sub">${ok.filter(t=>t.side==='buy').length} buy · ${ok.filter(t=>t.side==='sell').length} sell · ${s.positions.length} posisi terbuka</div></div>`;
+  $('#pos').innerHTML='<tr><th>Token</th><th>Jumlah</th><th>Harga</th><th>Modal</th><th>Nilai</th><th>PnL</th><th>Sumber</th></tr>'+
+    (s.positions.map(p=>`<tr><td data-l="Token">${tok(p.mint)}</td><td data-l="Jumlah">${p.amount.toLocaleString('en-US',{maximumSignificantDigits:6})}</td><td data-l="Harga">${pxBoth(p.lastPrice||0)}</td><td data-l="Modal">${money(p.costSol)}</td><td data-l="Nilai">${money(p.value)}</td><td data-l="PnL" class="${cls(p.pnl)}">${money(p.pnl,true)}<div class="sub ${cls(p.pnl)}">${p.costSol?(p.pnl/p.costSol*100).toFixed(1)+'%':''}</div></td><td data-l="Sumber">${esc(wl[p.source]||sh(p.source))}</td></tr>`).join('')||'<tr><td colspan=7 class="lbl">Belum ada posisi</td></tr>');
   if(!settingsLoaded){$('#sb').value=s.settings.buySol;$('#sf').value=s.settings.feePct;settingsLoaded=true}
   $('#wt').innerHTML='<tr><th>Label</th><th>Alamat</th><th>Copytrade</th><th></th></tr>'+
-    (s.wallets.map(w=>`<tr><td>${esc(w.label)}</td><td class="mono"><a href="#" onclick="goLook('${esc(w.address)}');return false">${esc(w.address)}</a></td>
-     <td><button class="b sm ${w.copy?'on':'gray'}" onclick="toggle('${esc(w.address)}')">${w.copy?'AKTIF':'MATI'}</button></td>
+    (s.wallets.map(w=>`<tr><td data-l="Label">${esc(w.label)}</td><td data-l="Alamat" class="mono"><a href="#" onclick="goLook('${esc(w.address)}');return false">${esc(w.address)}</a></td>
+     <td data-l="Copytrade"><button class="b sm ${w.copy?'on':'gray'}" onclick="toggle('${esc(w.address)}')">${w.copy?'AKTIF':'MATI'}</button></td>
      <td><button class="b sm red" onclick="del('${esc(w.address)}')">Hapus</button></td></tr>`).join('')||'<tr><td colspan=4 class="lbl">Belum ada wallet</td></tr>');
   $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
-    (s.trades.map(t=>`<tr><td>${new Date(t.time).toLocaleString()}</td><td class="${t.side==='buy'?'g':'r'}">${t.side.toUpperCase()}</td><td>${esc(t.label)}</td><td class="mono">${sh(t.mint)}</td><td>${esc(t.venue||"-")}</td><td>${(t.sol||0).toFixed(4)}</td><td>${t.price.toExponential(3)}</td><td class="${cls(t.pnl||0)}">${t.pnl!=null?t.pnl.toFixed(4):'-'}</td><td>${esc(t.status)}</td></tr>`).join('')||'<tr><td colspan=9 class="lbl">Belum ada trade</td></tr>');
+    (s.trades.map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${esc(t.status)}</td></tr>`).join('')||'<tr><td colspan=9 class="lbl">Belum ada trade</td></tr>');
 }
 async function addWallet(){const r=await api('/api/wallets',{address:$('#wa').value.trim(),label:$('#wl').value.trim()});if(r.error)alert(r.error);else{$('#wa').value=$('#wl').value='';refresh()}}
 const toggle=async a=>{await api('/api/wallets/toggle',{address:a});refresh()};
@@ -38,34 +64,36 @@ async function lookup(){
   const a=$('#la').value.trim();$('#lres').innerHTML='<div class="card">Memuat…</div>';
   const r=await api('/api/wallet?address='+encodeURIComponent(a));
   if(r.error){$('#lres').innerHTML=`<div class="card r">${esc(r.error)}</div>`;return}
+  TOK={...TOK,...(r.tokens||{})};if(r.solUsd)SOLUSD=r.solUsd;
   const swaps=r.txs.filter(t=>t.swap);
   const vc={};swaps.forEach(t=>vc[t.swap.venue]=(vc[t.swap.venue]||0)+1);
   const chips=Object.entries(vc).sort((a,b)=>b[1]-a[1]).map(([v,n])=>`<span class="chip">${esc(v)} <b>${n}</b></span>`).join(' ');
-  $('#lres').innerHTML=`<div class="card"><div class="lbl">Saldo</div><div class="big">${sol(r.sol)}</div></div>
+  $('#lres').innerHTML=`<div class="card"><div class="lbl">Saldo</div><div class="big">${sol(r.sol)}</div><div class="sub">${usd(r.sol)}</div></div>
   <div class="card"><b>Buy / Sell memecoin</b> <span class="lbl">(${swaps.length} dari ${r.txs.length} transaksi terakhir)</span><div style="margin:8px 0">${chips}</div>
-  <table><tr><th>Waktu</th><th>Sisi</th><th>Token</th><th>Jumlah token</th><th>SOL</th><th>Harga (SOL)</th><th>Venue</th></tr>`+
-  (swaps.map(t=>{const s=t.swap;return `<tr><td>${new Date(t.time).toLocaleString()}</td>
-   <td class="${s.side==='buy'?'g':'r'}"><b>${s.side.toUpperCase()}</b></td>
-   <td><a target="_blank" href="https://dexscreener.com/solana/${esc(s.mint)}" class="mono">${sh(s.mint)}</a></td>
-   <td>${s.tokenAmount.toLocaleString(undefined,{maximumFractionDigits:2})}</td><td>${s.sol.toFixed(4)}</td>
-   <td class="mono">${(s.sol/s.tokenAmount).toExponential(3)}</td>
-   <td><a target="_blank" href="https://solscan.io/tx/${esc(t.signature)}">${esc(s.venue||t.source||'lihat')}</a></td></tr>`}).join('')||'<tr><td colspan=7 class="lbl">Tidak ada buy/sell terdeteksi</td></tr>')+'</table></div>';
-}let anaRows=[],anaSort='pnl';
+  <table><tr><th>Waktu</th><th>Sisi</th><th>Token</th><th>Jumlah token</th><th>SOL</th><th>Harga</th><th>Venue</th></tr>`+
+  (swaps.map(t=>{const s=t.swap;return `<tr><td data-l="Waktu">${when(t.time)}</td>
+   <td data-l="Sisi" class="${s.side==='buy'?'g':'r'}"><b>${s.side.toUpperCase()}</b></td>
+   <td data-l="Token">${tok(s.mint)}</td>
+   <td data-l="Jumlah token">${s.tokenAmount.toLocaleString('en-US',{maximumFractionDigits:2})}</td><td data-l="SOL">${money(s.sol)}</td>
+   <td data-l="Harga">${pxBoth(s.sol/s.tokenAmount)}</td>
+   <td data-l="Venue"><a target="_blank" href="https://solscan.io/tx/${esc(t.signature)}">${esc(s.venue||t.source||'lihat')}</a></td></tr>`}).join('')||'<tr><td colspan=7 class="lbl">Tidak ada buy/sell terdeteksi</td></tr>')+'</table></div>';
+}
+let anaRows=[],anaSort='pnl';
 function renderAna(){
   const rows=[...anaRows].sort((a,b)=>anaSort==='wr'?(b.winRate??-1)-(a.winRate??-1):anaSort==='n'?b.closed-a.closed:b.pnl-a.pnl);
   const H=(k,l)=>`<th style="cursor:pointer" onclick="anaSort='${k}';renderAna()">${l}${anaSort===k?' ▼':''}</th>`;
-  $('#anat').innerHTML=`<tr><th>Wallet</th><th>Buy</th><th>Sell</th>${H('n','Posisi tertutup')}<th>Win/Loss</th>${H('wr','Win rate')}${H('pnl','PnL (SOL)')}<th>Rata² win</th><th>Rata² loss</th><th>Loss beruntun (maks / kini)</th><th>Posisi terbuka</th><th>Periode</th></tr>`+
+  $('#anat').innerHTML=`<tr><th>Wallet</th><th>Buy</th><th>Sell</th>${H('n','Posisi tertutup')}<th>Win/Loss</th>${H('wr','Win rate')}${H('pnl','PnL')}<th>Rata² win</th><th>Rata² loss</th><th>Loss beruntun (maks / kini)</th><th>Posisi terbuka</th><th>Periode</th></tr>`+
   (rows.map(r=>{
     if(r.error)return `<tr><td>${esc(r.label)}</td><td colspan=10 class="r">${esc(r.error)}</td></tr>`;
     const bad=r.closed>=3&&(r.pnl<0||r.winRate<0.4||r.maxLossStreak>=3);
     const per=r.from?Math.max(1,Math.round((r.to-r.from)/864e5))+' hari':'-';
-    return `<tr class="${bad?'bad':''}"><td><b>${esc(r.label)}</b><div class="mono lbl">${sh(r.address)}</div></td>
-     <td>${r.buys}</td><td>${r.sells}${r.unmatchedSells?` <span class="lbl" title="jual tanpa data beli">(${r.unmatchedSells} diabaikan)</span>`:''}</td><td>${r.closed}</td>
-     <td><span class="g">${r.wins}</span> / <span class="r">${r.losses}</span></td>
-     <td class="${r.winRate==null?'':r.winRate>=0.5?'g':'r'}">${r.winRate==null?'-':(r.winRate*100).toFixed(0)+'%'}</td>
-     <td class="${cls(r.pnl)}"><b>${r.pnl>=0?'+':''}${r.pnl.toFixed(3)}</b></td>
-     <td class="g">${r.avgWin.toFixed(3)}</td><td class="r">${r.avgLoss.toFixed(3)}</td>
-     <td class="${r.maxLossStreak>=3?'r':''}">${r.maxLossStreak} / ${r.currentLossStreak}</td><td>${r.openPositions}</td><td>${per}<div class="lbl">${r.swaps} swap</div></td></tr>`}).join('')||'<tr><td class="lbl">Belum ada data. Klik "Analisis semua wallet".</td></tr>');
+    return `<tr class="${bad?'bad':''}"><td data-l="Wallet"><b>${esc(r.label)}</b><div class="mono sub">${sh(r.address)}</div></td>
+     <td data-l="Buy">${r.buys}</td><td data-l="Sell">${r.sells}${r.unmatchedSells?` <span class="sub" title="jual tanpa data beli">(${r.unmatchedSells} diabaikan)</span>`:''}</td><td data-l="Posisi tertutup">${r.closed}</td>
+     <td data-l="Win/Loss"><span class="g">${r.wins}</span> / <span class="r">${r.losses}</span></td>
+     <td data-l="Win rate" class="${r.winRate==null?'':r.winRate>=0.5?'g':'r'}">${r.winRate==null?'-':(r.winRate*100).toFixed(0)+'%'}</td>
+     <td data-l="PnL" class="${cls(r.pnl)}"><b>${money(r.pnl,true)}</b></td>
+     <td data-l="Rata² win" class="g">${r.avgWin.toFixed(3)}</td><td data-l="Rata² loss" class="r">${r.avgLoss.toFixed(3)}</td>
+     <td data-l="Loss beruntun" class="${r.maxLossStreak>=3?'r':''}">${r.maxLossStreak} / ${r.currentLossStreak}</td><td data-l="Posisi terbuka">${r.openPositions}</td><td data-l="Periode">${per}<div class="sub">${r.swaps} swap</div></td></tr>`}).join('')||'<tr><td class="lbl">Belum ada data. Klik "Analisis semua wallet".</td></tr>');
 }
 async function runAnalytics(){
   const s=await api('/api/state'); anaRows=[]; $('#anab').disabled=true;
