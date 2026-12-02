@@ -25,6 +25,7 @@ const fresh = () => ({
   positions: {},    // mint -> {mint,symbol,amount,costSol,source,lastPrice}
   trades: [],       // riwayat simulasi
   seen: {},         // signature -> true
+  security: {},     // mint -> hasil skor keamanan
   tokens: {},       // mint -> {symbol,name,image} (metadata untuk tampilan)
   equityHistory: [], // [{t,equity,balance}] untuk grafik
 });
@@ -211,6 +212,153 @@ async function getSolUsd() {
   return solUsd.v;
 }
 
+// ---- skor keamanan token ----
+// Biaya: sekitar 5-8 panggilan RPC Helius per token, hasilnya disimpan (state.security) dan tidak diulang otomatis.
+const BURN = new Set(['1nc1nerator11111111111111111111111111111111', '11111111111111111111111111111111']);
+// authority vault pool yang umum (supply di sini bukan holder sungguhan)
+const POOL_AUTH = new Set(['5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1', 'GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL', 'WLHv2UAZm6z4KyaaELi5pjdbJh6RESMva1Rnn8pJVVh']);
+async function dexPair(mint) {
+  try {
+    const j = await (await fetch(`https://api.dexscreener.com/latest/dex/tokens/${mint}`)).json();
+    const ps = (j.pairs || []).filter(p => p.chainId === 'solana' && p.baseToken.address === mint);
+    ps.sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0));
+    return ps[0] || null;
+  } catch { return null; }
+}
+// ---- util base58 + PDA (tanpa library) untuk membaca akun bonding curve pump.fun ----
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function b58dec(s) {
+  let n = 0n; for (const c of s) n = n * 58n + BigInt(B58.indexOf(c));
+  const hex = n.toString(16); const bytes = Buffer.from(hex.length % 2 ? '0' + hex : hex, 'hex');
+  const zeros = s.length - s.replace(/^1+/, '').length;
+  return Buffer.concat([Buffer.alloc(zeros), n === 0n ? Buffer.alloc(0) : bytes]);
+}
+function b58enc(buf) {
+  let n = BigInt('0x' + (buf.toString('hex') || '0')), out = '';
+  while (n > 0n) { out = B58[Number(n % 58n)] + out; n /= 58n; }
+  for (const b of buf) { if (b === 0) out = '1' + out; else break; }
+  return out;
+}
+const P25519 = (1n << 255n) - 19n;
+const modpow = (b, e, m) => { let r = 1n; b %= m; while (e > 0n) { if (e & 1n) r = r * b % m; b = b * b % m; e >>= 1n; } return r; };
+function onCurve(buf) { // apakah 32 byte ini titik valid ed25519 (PDA harus TIDAK valid)
+  const y = BigInt('0x' + Buffer.from(buf).reverse().toString('hex')) & ((1n << 255n) - 1n);
+  if (y >= P25519) return false;
+  const d = (P25519 - 121665n) * modpow(121666n, P25519 - 2n, P25519) % P25519;
+  const y2 = y * y % P25519, u = (y2 - 1n + P25519) % P25519, v = (d * y2 + 1n) % P25519;
+  const x2 = u * modpow(v, P25519 - 2n, P25519) % P25519;
+  return x2 === 0n || modpow(x2, (P25519 - 1n) / 2n, P25519) === 1n;
+}
+function findPda(seeds, programId) {
+  const pid = b58dec(programId);
+  for (let bump = 255; bump >= 0; bump--) {
+    const h = require('crypto').createHash('sha256').update(Buffer.concat([...seeds, Buffer.from([bump]), pid, Buffer.from('ProgramDerivedAddress')])).digest();
+    if (!onCurve(h)) return b58enc(h);
+  }
+  return null;
+}
+const PUMP_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
+// Akun bonding curve: creator, status migrasi (complete), dan progres. Tetap ada setelah migrasi.
+async function pumpCurve(mint) {
+  const addr = findPda([Buffer.from('bonding-curve'), b58dec(mint)], PUMP_PROGRAM);
+  const acc = await rpc('getAccountInfo', [addr, { encoding: 'base64' }]);
+  const raw = acc?.value && Buffer.from(acc.value.data[0], 'base64');
+  if (!raw || raw.length < 49 || raw.subarray(0, 8).toString('hex') !== '17b7f83760d8ac60') return null;
+  const realTokens = Number(raw.readBigUInt64LE(24)), complete = raw[48] === 1;
+  return {
+    address: addr, complete,
+    progress: complete ? 100 : Math.max(0, Math.min(100, (1 - realTokens / 793100000e6) * 100)),
+    creator: raw.length >= 81 ? b58enc(raw.subarray(49, 81)) : null,
+  };
+}
+// Cadangan untuk token non-pump.fun: penanda tangan transaksi tertua, hanya bila total tx < 1000
+async function findCreator(mint) {
+  const sigs = await rpc('getSignaturesForAddress', [mint, { limit: 1000 }]);
+  if (!sigs.length || sigs.length >= 1000) return null;
+  const tx = await rpc('getTransaction', [sigs[sigs.length - 1].signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }]);
+  const k = tx?.transaction?.message?.accountKeys?.[0];
+  return typeof k === 'string' ? k : k?.pubkey || null;
+}
+async function checkToken(mint) {
+  const [acc, largest, pair] = await Promise.all([
+    rpc('getAccountInfo', [mint, { encoding: 'jsonParsed' }]),
+    rpc('getTokenLargestAccounts', [mint]),
+    dexPair(mint),
+  ]);
+  const info = acc?.value?.data?.parsed?.info;
+  if (!info || info.supply === undefined) throw new Error('bukan mint token SPL');
+  const supply = Number(info.supply);
+  const flags = []; let score = 100;
+  const hit = (pts, sev, text) => { score -= pts; flags.push({ sev, text }); };
+
+  const mintAuth = !!info.mintAuthority, freezeAuth = !!info.freezeAuthority;
+  if (mintAuth) hit(35, 'high', 'Mint authority masih aktif: dev bisa mencetak token baru');
+  if (freezeAuth) hit(25, 'high', 'Freeze authority aktif: akun bisa dibekukan');
+  for (const e of info.extensions || []) {
+    if (e.extension === 'transferFeeConfig') {
+      const bp = Math.max(Number(e.state?.newerTransferFee?.transferFeeBasisPoints || 0), Number(e.state?.olderTransferFee?.transferFeeBasisPoints || 0));
+      if (bp > 0) hit(30, 'high', `Transfer fee ${bp / 100}% pada setiap transfer`);
+    }
+    if (e.extension === 'permanentDelegate' && e.state?.delegate) hit(40, 'high', 'Permanent delegate: pihak lain bisa memindahkan token Anda');
+    if (e.extension === 'transferHook' && e.state?.programId) hit(15, 'med', 'Transfer hook aktif (program kustom saat transfer)');
+  }
+
+  // top 10 holder, di luar pool dan alamat burn
+  const top = (largest?.value || []).slice(0, 20);
+  let top10Pct = null, poolPct = 0;
+  if (top.length && supply > 0) {
+    const accs = await rpc('getMultipleAccounts', [top.map(t => t.address), { encoding: 'jsonParsed' }]);
+    const real = [];
+    top.forEach((t, i) => {
+      const owner = accs?.value?.[i]?.data?.parsed?.info?.owner;
+      const amt = Number(t.amount);
+      if (!owner) return;
+      if (BURN.has(owner) || POOL_AUTH.has(owner) || owner === pair?.pairAddress) poolPct += amt / supply * 100;
+      else real.push(amt);
+    });
+    top10Pct = real.slice(0, 10).reduce((a, b) => a + b, 0) / supply * 100;
+    if (top10Pct > 50) hit(25, 'high', `Top 10 holder menguasai ${top10Pct.toFixed(1)}% supply`);
+    else if (top10Pct > 30) hit(12, 'med', `Top 10 holder menguasai ${top10Pct.toFixed(1)}% supply`);
+  } else flags.push({ sev: 'info', text: 'Data holder tidak tersedia' });
+
+  // dev holding
+  let dev = null, curve = null;
+  try {
+    if (mint.endsWith('pump')) { try { curve = await pumpCurve(mint); } catch {} }
+    const creator = curve?.creator || await findCreator(mint);
+    if (creator) {
+      const ta = await rpc('getTokenAccountsByOwner', [creator, { mint }, { encoding: 'jsonParsed' }]);
+      const held = (ta?.value || []).reduce((a, x) => a + Number(x.account.data.parsed.info.tokenAmount.amount), 0);
+      dev = { address: creator, pct: supply > 0 ? held / supply * 100 : 0 };
+      if (dev.pct > 5) hit(25, 'high', `Dev memegang ${dev.pct.toFixed(1)}% supply (di atas 5% = red flag)`);
+      else if (dev.pct > 2) hit(8, 'med', `Dev memegang ${dev.pct.toFixed(1)}% supply`);
+    } else flags.push({ sev: 'info', text: 'Dev tidak bisa ditentukan (token terlalu tua / terlalu ramai)' });
+  } catch (e) { flags.push({ sev: 'info', text: 'Dev gagal dicek: ' + e.message.slice(0, 60) }); }
+
+  // LP: tidak bisa diverifikasi dari sumber gratis, jadi tidak ditebak
+  const lp = pair?.dexId === 'pumpfun' ? 'bonding curve (belum ada LP)' : 'tidak diketahui';
+  flags.push({ sev: 'info', text: 'LP lock/burn: ' + lp });
+
+  score = Math.max(0, Math.min(100, score));
+  return { mint, t: Date.now(), score, level: score >= 80 ? 'aman' : score >= 55 ? 'waspada' : 'bahaya', mintAuth, freezeAuth, top10Pct, poolPct, dev, lp, dex: pair?.dexId || null, pump: curve ? { complete: curve.complete, progress: curve.progress } : null, flags };
+}
+const secQ = [], secPending = new Set(); let secBusy = false;
+function queueSecurity(mint) {
+  if (state.security[mint] || secPending.has(mint)) return;
+  secPending.add(mint); secQ.push(mint); runSecQ();
+}
+async function runSecQ() {
+  if (secBusy) return;
+  secBusy = true;
+  while (secQ.length) {
+    const m = secQ.shift();
+    try { state.security[m] = await checkToken(m); }
+    catch (e) { state.security[m] = { mint: m, t: Date.now(), error: e.message }; }
+    secPending.delete(m); save(); broadcast();
+  }
+  secBusy = false;
+}
+
 // ---- copytrade ----
 function copy(wallet, tx, sw) {
   const price = sw.sol / sw.tokenAmount; // harga eksekusi target (SOL/token)
@@ -224,6 +372,7 @@ function copy(wallet, tx, sw) {
     const p = state.positions[sw.mint] || { mint: sw.mint, symbol: sw.mint.slice(0, 4), amount: 0, costSol: 0, source: wallet.address };
     p.amount += amount; p.costSol += spend; p.lastPrice = price;
     state.positions[sw.mint] = p;
+    queueSecurity(sw.mint); // cek keamanan token di latar belakang
     state.trades.unshift({ ...base, side: 'buy', status: 'ok', sol: spend, amount });
   } else {
     const p = state.positions[sw.mint];
@@ -291,7 +440,9 @@ async function snapshot() {
     value += v;
     positions.push({ ...p, value: v, pnl: v - p.costSol });
   }
-  return { ...state, seen: undefined, equityHistory: undefined, solUsd: usd, now: Date.now(), positions, equity: state.balance + value, hasKey: !!KEY, lastError };
+  const secMints = new Set([...Object.keys(state.positions), ...state.trades.slice(0, 150).map(t => t.mint)]);
+  const security = Object.fromEntries([...secMints].filter(m => state.security[m]).map(m => [m, state.security[m]]));
+  return { ...state, security, seen: undefined, equityHistory: undefined, solUsd: usd, now: Date.now(), positions, equity: state.balance + value, hasKey: !!KEY, lastError };
 }
 
 // ---- http ----
@@ -303,6 +454,12 @@ http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/api/state') return send(res, 200, await snapshot());
+    if (url.pathname === '/api/security') {
+      const m = url.searchParams.get('mint');
+      if (!validAddr(m)) return send(res, 400, { error: 'Mint tidak valid' });
+      try { state.security[m] = await checkToken(m); save(); } catch (e) { return send(res, 200, { mint: m, error: e.message }); }
+      return send(res, 200, state.security[m]);
+    }
     if (url.pathname === '/api/history') return send(res, 200, { equity: state.equityHistory, start: state.startBalance });
     if (url.pathname === '/api/stream') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
@@ -350,7 +507,7 @@ http.createServer(async (req, res) => {
       save(); return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/reset' && req.method === 'POST') {
-      const keep = { wallets: state.wallets.map(w => ({ ...w, copy: false })), settings: state.settings, tokens: state.tokens };
+      const keep = { wallets: state.wallets.map(w => ({ ...w, copy: false })), settings: state.settings, tokens: state.tokens, security: state.security };
       state = { ...fresh(), ...keep }; save(); return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/poll' && req.method === 'POST') { await poll(); return send(res, 200, { ok: true }); }
