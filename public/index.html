@@ -5,7 +5,7 @@
 <header><h1>Solana Wallet Tracker</h1><span class="lbl hd">Simulasi copytrade • data Helius • bukan uang sungguhan</span><span id="live" class="live off" title="Status koneksi ke server"><i></i><span>Menghubungkan…</span></span></header>
 <main>
 <div id="warn"></div>
-<div class="tabs"><button data-t="dash" class="on">Dashboard</button><button data-t="wallets">Wallet &amp; Copytrade</button><button data-t="hist">Riwayat</button><button data-t="look">Cek Wallet</button><button data-t="ana">Analytics</button></div>
+<div class="tabs"><button data-t="dash" class="on">Dashboard</button><button data-t="wallets">Wallet &amp; Copytrade</button><button data-t="hist">Riwayat</button><button data-t="look">Cek Wallet</button><button data-t="ana">Analytics</button><button data-t="disc">Cari Wallet</button></div>
 
 <section id="dash">
   <div class="grid" id="stats"></div>
@@ -52,6 +52,15 @@
   <div id="lres"></div>
 </section>
 
+<section id="disc" hidden>
+  <div class="card"><b>Cari wallet dari early buyer</b>
+    <div class="lbl" style="margin:4px 0 10px">Masukkan token yang sudah naik besar. Aplikasi mengambil pembeli paling awal lalu menjalankan validasi yang sama seperti tab Analytics (100 transaksi terakhir tiap wallet). Estimasi biaya ditampilkan sebelum jalan.</div>
+    <div class="row"><input id="dm" placeholder="Mint token" size="46">
+      <label class="lbl">Validasi <select id="dn"><option>5</option><option selected>10</option><option>15</option></select> pembeli pertama</label>
+      <button class="b" id="dgo" onclick="runDiscover()">Cari early buyer</button><span class="lbl" id="dst"></span></div></div>
+  <div class="card"><div class="row"><b>Kandidat token</b><span class="lbl">naik terbesar 24 jam di antara token boost/profil terbaru DexScreener (gratis)</span><button class="b sm gray" onclick="loadCands()">Muat</button></div><table id="dct"></table></div>
+  <div class="card" style="overflow-x:auto"><div id="dres" class="lbl">Belum ada hasil.</div></div>
+</section>
 <section id="ana" hidden>
   <div class="card"><div class="row">
     <button class="b" id="anab" onclick="runAnalytics()">Analisis semua wallet</button>

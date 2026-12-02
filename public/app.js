@@ -69,7 +69,7 @@ function showSec(mint){
 
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
-  ['dash','wallets','hist','look','ana'].forEach(t=>$('#'+t).hidden=t!==b.dataset.t);
+  ['dash','wallets','hist','look','ana','disc'].forEach(t=>$('#'+t).hidden=t!==b.dataset.t);
 });
 let settingsLoaded=false;
 async function refresh(){render(await api('/api/state'))}
@@ -227,6 +227,35 @@ function paintLive(){
   $('#live span').textContent=ok?`Live · update ${hh} (${age} dtk lalu)`:(lastMsg?`Terputus · data terakhir ${hh} (${age} dtk lalu)`:'Menghubungkan…');
 }
 setInterval(paintLive,1000);
+// ---- cari wallet baru ----
+let discRows=[];
+async function loadCands(){
+  $('#dct').innerHTML='<tr><td class="lbl">Memuat…</td></tr>';
+  const c=await api('/api/candidates');
+  $('#dct').innerHTML='<tr><th>Token</th><th>24 jam</th><th>6 jam</th><th>MC</th><th>Likuiditas</th><th></th></tr>'+
+    (c.map(x=>`<tr><td data-l="Token"><b>${esc(x.symbol)}</b><div class="sub">${esc(x.name)}</div></td><td data-l="24 jam" class="${cls(x.h24)}">${x.h24>=0?'+':''}${x.h24.toFixed(0)}%</td><td data-l="6 jam" class="${cls(x.h6||0)}">${x.h6==null?'-':(x.h6>=0?'+':'')+x.h6.toFixed(0)+'%'}</td><td data-l="MC">${kfmt(x.mcap)}</td><td data-l="Likuiditas">${kfmt(x.liqUsd)}</td><td><button class="b sm" onclick="pickMint('${esc(x.mint)}')">Pilih</button></td></tr>`).join('')||'<tr><td colspan=6 class="lbl">Tidak ada kandidat</td></tr>');
+}
+const pickMint=m=>{$('#dm').value=m;window.scrollTo({top:0,behavior:'smooth'})};
+async function runDiscover(){
+  const mint=$('#dm').value.trim(),n=Number($('#dn').value);
+  if(!mint)return notify('Isi mint token dulu.');
+  if(!await dialog({title:'Cari early buyer?',msg:`Perkiraan biaya: sekitar ${n+2} request Helius (1 daftar transaksi tertua, 1 parse, ${n} analisis wallet). Hasil disimpan 10 menit.`,ok:'Jalankan'}))return;
+  $('#dgo').disabled=true;$('#dst').textContent='Mengambil pembeli awal dan menganalisis…';
+  const r=await api('/api/discover',{mint,validate:n});
+  $('#dgo').disabled=false;$('#dst').textContent='';
+  if(r.error){$('#dres').innerHTML='<span class="r">'+esc(r.error)+'</span>';return}
+  discRows=r.rows;
+  $('#dres').innerHTML=`<div style="margin-bottom:8px"><b>${r.totalBuyers}</b> pembeli awal ditemukan dari ${r.scannedTx} transaksi tertua; ${r.rows.length} divalidasi${r.unvalidated.length?', '+r.unvalidated.length+' belum divalidasi':''}.</div>
+  <table><tr><th>#</th><th>Wallet</th><th>Beli awal</th><th>Posisi tertutup</th><th>Win rate</th><th>Profit factor</th><th>PnL</th><th>Validasi</th><th></th></tr>`+
+  r.rows.map((x,i)=>x.error?`<tr><td>${x.rank}</td><td class="mono">${sh(x.address)}</td><td colspan=7 class="r">${esc(x.error)}</td></tr>`:
+   `<tr><td data-l="#">${x.rank}</td><td data-l="Wallet" class="mono"><a href="#" onclick="goLook('${esc(x.address)}');return false">${sh(x.address)}</a></td><td data-l="Beli awal">${x.sol.toFixed(3)} SOL</td><td data-l="Posisi tertutup">${x.closed}</td><td data-l="Win rate" class="${x.winRate==null?'':x.winRate>=0.5?'g':'r'}">${x.winRate==null?'-':(x.winRate*100).toFixed(0)+'%'}</td><td data-l="Profit factor">${x.profitFactor==null?'-':x.profitFactor>=99?'∞':x.profitFactor.toFixed(2)}</td><td data-l="PnL" class="${cls(x.pnl)}">${money(x.pnl,true)}</td><td data-l="Validasi"><span class="pill ${VER[x.verdict][1]}">${VER[x.verdict][0]}</span></td><td><button class="b sm" onclick="addDisc(${i})">Pantau</button></td></tr>`).join('')+'</table><div class="lbl" style="margin-top:8px">Early buyer sering adalah bot atau wallet sekali pakai; "Data kurang" berarti wallet belum punya 20 posisi tertutup di 100 transaksi terakhir. Uji lebih dalam di tab Analytics setelah dipantau.</div>';
+}
+async function addDisc(i){
+  const x=discRows[i];
+  const r=await api('/api/wallets',{address:x.address,label:'disc-'+x.address.slice(0,4)});
+  if(r.error)notify(r.error,'Gagal menambah wallet');else{await notify('Wallet ditambahkan ke daftar pantauan (copytrade MATI). Aktifkan di tab Wallet & Copytrade bila yakin.','Ditambahkan');refresh()}
+}
+
 const es=new EventSource('/api/stream');
 es.onopen=()=>{streamOk=true;paintLive()};
 es.onerror=()=>{streamOk=false;paintLive()}; // EventSource otomatis mencoba menyambung ulang
