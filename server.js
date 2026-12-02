@@ -380,6 +380,32 @@ async function runSecQ() {
   secBusy = false;
 }
 
+// ---- info token saat entry (DexScreener, gratis) ----
+// Umur dihitung dari pair tertua yang dikenal DexScreener; holder count tidak tersedia dari sumber gratis.
+async function fetchEntryInfo(mint) {
+  const j = await (await fetch(`https://api.dexscreener.com/latest/dex/tokens/${mint}`)).json();
+  const ps = (j.pairs || []).filter(p => p.chainId === 'solana' && p.baseToken.address === mint);
+  if (!ps.length) return null;
+  ps.sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0));
+  const best = ps[0], created = Math.min(...ps.map(p => p.pairCreatedAt || Infinity));
+  return {
+    t: Date.now(), mcap: best.marketCap || best.fdv || null, liqUsd: best.liquidity?.usd ?? null, priceUsd: Number(best.priceUsd) || null,
+    ageMs: Number.isFinite(created) ? Date.now() - created : null, dex: best.dexId,
+    // token pump.fun: masih di bonding curve bila pair terbaiknya masih "pumpfun", selain itu sudah migrasi
+    migrated: mint.endsWith('pump') ? best.dexId !== 'pumpfun' : null,
+  };
+}
+async function attachEntryInfo(mint, trade) {
+  try {
+    const info = await fetchEntryInfo(mint);
+    if (!info) return;
+    trade.info = info;
+    const p = state.positions[mint];
+    if (p && !p.entryInfo) p.entryInfo = info;
+    save(); broadcast();
+  } catch {}
+}
+
 // ---- copytrade ----
 function copy(wallet, tx, sw) {
   const price = sw.sol / sw.tokenAmount; // harga eksekusi target (SOL/token)
@@ -403,7 +429,9 @@ function copy(wallet, tx, sw) {
     p.bought = (p.bought || 0) + amount; p.spent = (p.spent || 0) + spend; // untuk harga entry rata-rata dan porsi take profit
     state.positions[sw.mint] = p;
     queueSecurity(sw.mint); // cek keamanan token di latar belakang
-    state.trades.unshift({ ...base, side: 'buy', status: 'ok', sol: spend, amount });
+    const bt = { ...base, side: 'buy', status: 'ok', sol: spend, amount };
+    state.trades.unshift(bt);
+    attachEntryInfo(sw.mint, bt); // market cap, likuiditas, umur: diambil di latar belakang
   } else {
     const p = state.positions[sw.mint];
     if (!p || p.source !== wallet.address || p.amount <= 0) return; // hanya jual posisi hasil copy wallet ini
