@@ -67,6 +67,10 @@ function render(s){
   S=s;TOK=s.tokens||{};SOLUSD=s.solUsd||0;SEC={...SEC,...(s.security||{})};
   const wl=Object.fromEntries(s.wallets.map(w=>[w.address,w.label]));
   $('#warn').innerHTML=(!s.hasKey?'<div class="warn">HELIUS_API_KEY belum diisi. Buat file <b>.env</b> berisi <code>HELIUS_API_KEY=kunci_anda</code> lalu restart server.</div>':'')+(s.lastError?`<div class="warn">Error Helius: ${esc(s.lastError)}</div>`:'');
+  const k=s.kill||{};
+  if(k.active)$('#warn').innerHTML+=`<div class="warn danger">⛔ Kill switch aktif: copytrade tidak membuka posisi baru. ${esc(k.reason)} <button class="b sm" style="margin-left:8px" onclick="setKill(false)">Aktifkan lagi</button></div>`;
+  $('#killrow').innerHTML=`<span class="lbl">PnL realized hari ini: <b class="${cls(s.dailyPnl||0)}">${(s.dailyPnl||0).toFixed(4)} SOL</b> · Portofolio (modal): <b>${(s.portfolioValue||0).toFixed(4)} SOL</b></span>`+
+    (k.active?`<span class="r">Kill switch AKTIF</span><button class="b sm" onclick="setKill(false)">Aktifkan lagi</button>`:`<button class="b sm red" onclick="setKill(true)">Hentikan copy sekarang</button>`);
   const pnl=s.equity-s.startBalance;
   const ok=s.trades.filter(t=>t.status==='ok');
   $('#stats').innerHTML=`
@@ -76,7 +80,7 @@ function render(s){
    <div class="card"><div class="lbl">Jumlah trade (buy + sell)</div><div class="big">${ok.length}</div><div class="sub">${ok.filter(t=>t.side==='buy').length} buy · ${ok.filter(t=>t.side==='sell').length} sell · ${s.positions.length} posisi terbuka</div></div>`;
   $('#pos').innerHTML='<tr><th>Token</th><th>Jumlah</th><th>Harga</th><th>Modal</th><th>Nilai</th><th>PnL</th><th>Risiko</th><th>Sumber</th></tr>'+
     (s.positions.map(p=>`<tr><td data-l="Token">${tok(p.mint)}</td><td data-l="Jumlah">${p.amount.toLocaleString('en-US',{maximumSignificantDigits:6})}</td><td data-l="Harga">${pxBoth(p.lastPrice||0)}</td><td data-l="Modal">${money(p.costSol)}</td><td data-l="Nilai">${money(p.value)}</td><td data-l="PnL" class="${cls(p.pnl)}">${money(p.pnl,true)}<div class="sub ${cls(p.pnl)}">${p.costSol?(p.pnl/p.costSol*100).toFixed(1)+'%':''}${p.bought&&p.lastPrice?` · ${(p.lastPrice/(p.spent/p.bought)).toFixed(2)}x`:''}</div>${p.tp1||p.tp2?`<div class="sub">TP ${p.tp1?'✓':'·'}${p.tp2?'✓':'·'}</div>`:''}</td><td data-l="Risiko">${sec(p.mint)}</td><td data-l="Sumber">${esc(wl[p.source]||sh(p.source))}</td></tr>`).join('')||'<tr><td colspan=8 class="lbl">Belum ada posisi</td></tr>');
-  if(!settingsLoaded){$('#sb').value=s.settings.buySol;$('#sf').value=s.settings.feePct;const e=s.settings.exit;$('#xe').checked=e.enabled;$('#x1').value=e.tp1x;$('#p1').value=e.tp1pct;$('#x2').value=e.tp2x;$('#p2').value=e.tp2pct;$('#xs').value=e.slPct;$('#xf').checked=e.followSell;settingsLoaded=true}
+  if(!settingsLoaded){$('#sb').value=s.settings.buySol;$('#sf').value=s.settings.feePct;const rk=s.settings.risk;$('#re').checked=rk.enabled;$('#rp').value=rk.maxPosPct;$('#ro').value=rk.maxOpen;$('#rd').value=rk.dailyLossPct;const e=s.settings.exit;$('#xe').checked=e.enabled;$('#x1').value=e.tp1x;$('#p1').value=e.tp1pct;$('#x2').value=e.tp2x;$('#p2').value=e.tp2pct;$('#xs').value=e.slPct;$('#xf').checked=e.followSell;settingsLoaded=true}
   $('#wt').innerHTML='<tr><th>Label</th><th>Alamat</th><th>Copytrade</th><th></th></tr>'+
     (s.wallets.map(w=>`<tr><td data-l="Label">${esc(w.label)}</td><td data-l="Alamat" class="mono"><a href="#" onclick="goLook('${esc(w.address)}');return false">${esc(w.address)}</a></td>
      <td data-l="Copytrade"><button class="b sm ${w.copy?'on':'gray'}" onclick="toggle('${esc(w.address)}')">${w.copy?'AKTIF':'MATI'}</button></td>
@@ -105,6 +109,14 @@ const notify=(msg,title='Perhatian')=>dialog({title,msg,cancel:null});
 async function addWallet(){const r=await api('/api/wallets',{address:$('#wa').value.trim(),label:$('#wl').value.trim()});if(r.error)notify(r.error,'Gagal menambah wallet');else{$('#wa').value=$('#wl').value='';refresh()}}
 const toggle=async a=>{await api('/api/wallets/toggle',{address:a});refresh()};
 const del=async a=>{if(await dialog({title:'Hapus wallet?',msg:`Wallet ${sh(a)} tidak lagi dipantau. Posisi simulasi yang sudah terbuka tidak ikut dihapus.`,ok:'Hapus',danger:true})){await api('/api/wallets/delete',{address:a});refresh()}};
+async function saveRisk(){
+  const r=await api('/api/settings',{risk:{enabled:$('#re').checked,maxPosPct:$('#rp').value,maxOpen:$('#ro').value,dailyLossPct:$('#rd').value}});
+  if(r.error)notify(r.error,'Batas risiko tidak disimpan');else{await notify('Batas risiko disimpan.','Tersimpan');refresh()}
+}
+async function setKill(on){
+  if(on&&!await dialog({title:'Hentikan copytrade?',msg:'Tidak ada posisi baru yang dibuka sampai Anda mengaktifkannya lagi. Penjualan dan aturan exit tetap berjalan.',ok:'Hentikan',danger:true}))return;
+  await api('/api/kill',{active:on});refresh();
+}
 async function saveExit(){
   const r=await api('/api/settings',{exit:{enabled:$('#xe').checked,tp1x:$('#x1').value,tp1pct:$('#p1').value,tp2x:$('#x2').value,tp2pct:$('#p2').value,slPct:$('#xs').value,followSell:$('#xf').checked}});
   if(r.error)notify(r.error,'Aturan exit tidak disimpan');else{await notify('Aturan exit disimpan. Berlaku untuk posisi yang dibuka setelah ini dan posisi yang punya data entry.','Tersimpan');refresh()}

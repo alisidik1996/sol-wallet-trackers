@@ -33,6 +33,14 @@
       <label class="lbl">Stop loss <input id="xs" type="number" min="1" max="99" style="width:60px">%</label>
       <label class="lbl"><input type="checkbox" id="xf"> Sisa posisi ikut dijual saat wallet target jual</label>
       <button class="b" onclick="saveExit()">Simpan aturan exit</button></div></div>
+  <div class="card"><b>Batas risiko (simulasi)</b> <span class="lbl">Berlaku saat membuka posisi baru. Penjualan dan aturan exit tetap jalan.</span>
+    <div class="row" style="margin-top:10px">
+      <label class="lbl"><input type="checkbox" id="re"> Aktif</label>
+      <label class="lbl">Maks per posisi <input id="rp" type="number" step="0.1" min="0.1" max="100" style="width:70px">% portofolio</label>
+      <label class="lbl">Maks posisi terbuka <input id="ro" type="number" min="1" max="100" style="width:60px"></label>
+      <label class="lbl">Batas rugi harian <input id="rd" type="number" step="0.5" min="0.5" max="100" style="width:70px">%</label>
+      <button class="b" onclick="saveRisk()">Simpan batas risiko</button></div>
+    <div class="row" style="margin-top:10px" id="killrow"></div></div>
   <div class="card"><b>Wallet dipantau</b><table id="wt"></table></div>
 </section>
 
