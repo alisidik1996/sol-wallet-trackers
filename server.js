@@ -20,7 +20,7 @@ const DATA = process.env.DATA_FILE || path.join(__dirname, 'data', 'sim.json');
 // ---- state ----
 const fresh = () => ({
   startBalance: 1, balance: 1,
-  settings: { buySol: 0.1, feePct: 0.5 },
+  settings: { buySol: 0.1, feePct: 0.5, exit: { enabled: true, tp1x: 2, tp1pct: 50, tp2x: 5, tp2pct: 30, slPct: 40, followSell: true } },
   wallets: [],      // {address,label,copy,since}
   positions: {},    // mint -> {mint,symbol,amount,costSol,source,lastPrice}
   trades: [],       // riwayat simulasi
@@ -31,6 +31,8 @@ const fresh = () => ({
 });
 let state = fresh();
 if (fs.existsSync(DATA)) try { state = { ...fresh(), ...JSON.parse(fs.readFileSync(DATA, 'utf8')) }; } catch {}
+// data lama belum punya pengaturan baru: lengkapi dengan nilai bawaan
+state.settings = { ...fresh().settings, ...state.settings, exit: { ...fresh().settings.exit, ...(state.settings?.exit || {}) } };
 const save = () => { fs.mkdirSync(path.dirname(DATA), { recursive: true }); fs.writeFileSync(DATA, JSON.stringify(state, null, 1)); };
 
 // ---- helius ----
@@ -371,19 +373,48 @@ function copy(wallet, tx, sw) {
     state.balance -= spend;
     const p = state.positions[sw.mint] || { mint: sw.mint, symbol: sw.mint.slice(0, 4), amount: 0, costSol: 0, source: wallet.address };
     p.amount += amount; p.costSol += spend; p.lastPrice = price;
+    p.bought = (p.bought || 0) + amount; p.spent = (p.spent || 0) + spend; // untuk harga entry rata-rata dan porsi take profit
     state.positions[sw.mint] = p;
     queueSecurity(sw.mint); // cek keamanan token di latar belakang
     state.trades.unshift({ ...base, side: 'buy', status: 'ok', sol: spend, amount });
   } else {
     const p = state.positions[sw.mint];
     if (!p || p.source !== wallet.address || p.amount <= 0) return; // hanya jual posisi hasil copy wallet ini
-    const proceeds = p.amount * price * (1 - fee);
-    state.balance += proceeds;
-    state.trades.unshift({ ...base, side: 'sell', status: 'ok', sol: proceeds, amount: p.amount, pnl: proceeds - p.costSol });
-    delete state.positions[sw.mint];
+    const ex = state.settings.exit;
+    if (ex.enabled && !ex.followSell) return; // aturan exit sendiri yang menentukan, abaikan jual dari target
+    sellFraction(p, 1, price, 'ikut target jual', base);
   }
 }
-
+// Jual sebagian/seluruh posisi di harga tertentu; mencatat trade dengan alasan
+function sellFraction(p, frac, price, reason, base) {
+  const fee = state.settings.feePct / 100;
+  const amt = p.amount * frac, cost = p.costSol * frac, proceeds = amt * price * (1 - fee);
+  state.balance += proceeds;
+  state.trades.unshift({ ...base, price, side: 'sell', status: 'ok', sol: proceeds, amount: amt, pnl: proceeds - cost, reason });
+  p.amount -= amt; p.costSol -= cost;
+  if (frac >= 0.999999 || p.amount <= 0) delete state.positions[p.mint];
+}
+// Aturan exit: take profit bertahap (porsi dari JUMLAH AWAL) dan stop loss dari harga entry rata-rata
+function checkExits() {
+  const ex = state.settings.exit;
+  if (!ex.enabled) return;
+  let changed = false;
+  for (const p of Object.values(state.positions)) {
+    const info = priceCache[p.mint];
+    if (!info || Date.now() - info.t > 60000 || !p.bought) continue; // tanpa harga segar, jangan bertindak
+    const price = info.priceSol, entry = p.spent / p.bought, mult = price / entry;
+    p.lastPrice = price;
+    const base = { time: Date.now(), signature: 'exit-' + Date.now() + '-' + p.mint.slice(0, 4), wallet: p.source, label: state.wallets.find(w => w.address === p.source)?.label || '-', mint: p.mint, venue: 'simulasi' };
+    if (mult <= 1 - ex.slPct / 100) { sellFraction(p, 1, price, `stop loss -${ex.slPct}%`, base); changed = true; continue; }
+    for (const [key, x, pct] of [['tp1', ex.tp1x, ex.tp1pct], ['tp2', ex.tp2x, ex.tp2pct]]) {
+      if (p[key] || mult < x || !state.positions[p.mint]) continue;
+      p[key] = true;
+      const frac = Math.min(1, (p.bought * pct / 100) / p.amount);
+      sellFraction(p, frac, price, `take profit ${x}x (${pct}%)`, base); changed = true;
+    }
+  }
+  if (changed) { save(); broadcast(); }
+}
 let lastError = null;
 function processTx(w, tx) {
   if (state.seen[tx.signature] || tx.timestamp * 1000 < w.since) return;
@@ -425,6 +456,11 @@ setInterval(async () => {
     save();
   } catch {}
 }, 60000);
+setInterval(async () => {
+  const mints = Object.keys(state.positions);
+  if (!mints.length || !state.settings.exit.enabled) return;
+  await prefetchPrices(mints); checkExits();
+}, 5000);
 setInterval(broadcast, 3000); // juga menyegarkan harga DexScreener (cadangan)
 
 async function snapshot() {
@@ -504,6 +540,13 @@ http.createServer(async (req, res) => {
       const buy = Number(b.buySol), fee = Number(b.feePct);
       if (buy > 0 && buy <= 1000) state.settings.buySol = buy;
       if (fee >= 0 && fee < 50) state.settings.feePct = fee;
+      if (b.exit && typeof b.exit === 'object') {
+        const e = b.exit, n = k => Number(e[k]), cur = state.settings.exit;
+        const next = { ...cur, enabled: !!e.enabled, followSell: !!e.followSell, tp1x: n('tp1x'), tp1pct: n('tp1pct'), tp2x: n('tp2x'), tp2pct: n('tp2pct'), slPct: n('slPct') };
+        const ok = next.tp1x > 1 && next.tp2x > next.tp1x && next.tp1pct > 0 && next.tp2pct > 0 && next.tp1pct + next.tp2pct <= 100 && next.slPct >= 1 && next.slPct <= 99;
+        if (!ok) return send(res, 400, { error: 'Aturan exit tidak valid: TP1 > 1x, TP2 > TP1, total porsi TP maks 100%, stop loss 1-99%' });
+        state.settings.exit = next;
+      }
       save(); return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/reset' && req.method === 'POST') {
