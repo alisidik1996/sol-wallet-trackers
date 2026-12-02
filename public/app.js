@@ -7,6 +7,16 @@ const sh=a=>a.slice(0,4)+'…'+a.slice(-4);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json());
 
+// ---- alamat wallet: dipotong + salin + Solscan ----
+function addr(a){
+  const e=esc(a);
+  return `<span class="addr"><a href="#" class="mono" title="${e} (klik untuk cek wallet)" onclick="goLook('${e}');return false">${e.slice(0,4)}…${e.slice(-4)}</a><button class="ib" title="Salin alamat" aria-label="Salin alamat" onclick="copyAddr('${e}',this)">⧉</button><a class="ib" target="_blank" rel="noopener" href="https://solscan.io/account/${e}" title="Buka di Solscan" aria-label="Buka di Solscan">↗</a></span>`;
+}
+async function copyAddr(a,btn){
+  try{await navigator.clipboard.writeText(a)}catch{const x=document.createElement('textarea');x.value=a;document.body.appendChild(x);x.select();document.execCommand('copy');x.remove()}
+  const o=btn.textContent;btn.textContent='✓';btn.classList.add('ok');setTimeout(()=>{btn.textContent=o;btn.classList.remove('ok')},1200);
+}
+
 // ---- format angka ----
 const usd=n=>SOLUSD?(n<0?'-':'')+'$'+Math.abs(n*SOLUSD).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'';
 // SOL di atas, USD kecil di bawah; signed=true menambah tanda +
@@ -112,8 +122,8 @@ function render(s){
   const sg=(s.signals||[]).slice(0,8);
   $('#sigs').innerHTML=sg.length?sg.map(x=>`<div class="sig ${x.kind}"><span class="sub">${when(x.t)}</span> <b>${esc((TOK[x.mint]||{}).symbol||sh(x.mint))}</b> ${esc(x.text)}${s.positions.some(p=>p.mint===x.mint)?' <span class="chip">posisi masih terbuka</span>':''}</div>`).join(''):'<span class="sub">Belum ada sinyal.</span>';
   if(!settingsLoaded){$('#sb').value=s.settings.buySol;$('#sf').value=s.settings.feePct;const rk=s.settings.risk;$('#re').checked=rk.enabled;$('#rp').value=rk.maxPosPct;$('#ro').value=rk.maxOpen;$('#rd').value=rk.dailyLossPct;const e=s.settings.exit;$('#xe').checked=e.enabled;$('#x1').value=e.tp1x;$('#p1').value=e.tp1pct;$('#x2').value=e.tp2x;$('#p2').value=e.tp2pct;$('#xs').value=e.slPct;$('#xf').checked=e.followSell;settingsLoaded=true}
-  $('#wt').innerHTML='<tr><th>Label</th><th>Alamat</th><th>Copytrade</th><th></th></tr>'+
-    (s.wallets.map(w=>`<tr><td data-l="Label">${esc(w.label)}</td><td data-l="Alamat" class="mono"><a href="#" onclick="goLook('${esc(w.address)}');return false">${esc(w.address)}</a></td>
+  $('#wt').innerHTML='<tr><th>Label</th><th>Alamat</th><th>Copytrade</th><th>Aksi</th></tr>'+
+    (s.wallets.map(w=>`<tr><td data-l="Label">${esc(w.label)}</td><td data-l="Alamat">${addr(w.address)}</td>
      <td data-l="Copytrade"><button class="b sm ${w.copy?'on':'gray'}" onclick="toggle('${esc(w.address)}')">${w.copy?'AKTIF':'MATI'}</button></td>
      <td><button class="b sm red" onclick="del('${esc(w.address)}')">Hapus</button></td></tr>`).join('')||'<tr><td colspan=4 class="lbl">Belum ada wallet</td></tr>');
   $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Risiko</th><th>Info entry</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
@@ -189,7 +199,7 @@ function renderAna(){
     if(r.error)return `<tr><td>${esc(r.label)}</td><td colspan=14 class="r">${esc(r.error)}</td></tr>`;
     const bad=r.closed>=3&&(r.pnl<0||r.winRate<0.4||r.maxLossStreak>=3);
     const per=r.from?Math.max(1,Math.round((r.to-r.from)/864e5))+' hari':'-';
-    return `<tr class="${bad?'bad':''}"><td data-l="Wallet"><b>${esc(r.label)}</b><div class="mono sub">${sh(r.address)}</div></td><td data-l="Validasi">${r.verdict?`<button class="pill ${VER[r.verdict][1]}" onclick="showVerdict(${anaRows.indexOf(r)})">${VER[r.verdict][0]}</button>`:'-'}</td>
+    return `<tr class="${bad?'bad':''}"><td data-l="Wallet"><b>${esc(r.label)}</b><div class="sub">${addr(r.address)}</div></td><td data-l="Validasi">${r.verdict?`<button class="pill ${VER[r.verdict][1]}" onclick="showVerdict(${anaRows.indexOf(r)})">${VER[r.verdict][0]}</button>`:'-'}</td>
      <td data-l="Buy">${r.buys}</td><td data-l="Sell">${r.sells}${r.unmatchedSells?` <span class="sub" title="jual tanpa data beli">(${r.unmatchedSells} diabaikan)</span>`:''}</td><td data-l="Posisi tertutup">${r.closed}</td>
      <td data-l="Win/Loss"><span class="g">${r.wins}</span> / <span class="r">${r.losses}</span></td>
      <td data-l="Win rate" class="${r.winRate==null?'':r.winRate>=0.5?'g':'r'}">${r.winRate==null?'-':(r.winRate*100).toFixed(0)+'%'}</td>
@@ -339,7 +349,7 @@ async function runDiscover(){
   $('#dres').innerHTML=`<div style="margin-bottom:8px"><b>${r.totalBuyers}</b> pembeli awal ditemukan dari ${r.scannedTx} transaksi tertua; ${r.rows.length} divalidasi${r.unvalidated.length?', '+r.unvalidated.length+' belum divalidasi':''}.</div>
   <div class="tw"><table><tr><th>#</th><th>Wallet</th><th>Beli awal</th><th>Posisi tertutup</th><th>Win rate</th><th>Profit factor</th><th>PnL</th><th>Validasi</th><th></th></tr>`+
   r.rows.map((x,i)=>x.error?`<tr><td>${x.rank}</td><td class="mono">${sh(x.address)}</td><td colspan=7 class="r">${esc(x.error)}</td></tr>`:
-   `<tr><td data-l="#">${x.rank}</td><td data-l="Wallet" class="mono"><a href="#" onclick="goLook('${esc(x.address)}');return false">${sh(x.address)}</a></td><td data-l="Beli awal">${x.sol.toFixed(3)} SOL</td><td data-l="Posisi tertutup">${x.closed}</td><td data-l="Win rate" class="${x.winRate==null?'':x.winRate>=0.5?'g':'r'}">${x.winRate==null?'-':(x.winRate*100).toFixed(0)+'%'}</td><td data-l="Profit factor">${x.profitFactor==null?'-':x.profitFactor>=99?'∞':x.profitFactor.toFixed(2)}</td><td data-l="PnL" class="${cls(x.pnl)}">${money(x.pnl,true)}</td><td data-l="Validasi"><span class="pill ${VER[x.verdict][1]}">${VER[x.verdict][0]}</span></td><td><button class="b sm" onclick="addDisc(${i})">Pantau</button></td></tr>`).join('')+'</table></div><div class="lbl" style="margin-top:8px">Early buyer sering adalah bot atau wallet sekali pakai; "Data kurang" berarti wallet belum punya 20 posisi tertutup di 100 transaksi terakhir. Uji lebih dalam di tab Analytics setelah dipantau.</div>';
+   `<tr><td data-l="#">${x.rank}</td><td data-l="Wallet">${addr(x.address)}</td><td data-l="Beli awal">${x.sol.toFixed(3)} SOL</td><td data-l="Posisi tertutup">${x.closed}</td><td data-l="Win rate" class="${x.winRate==null?'':x.winRate>=0.5?'g':'r'}">${x.winRate==null?'-':(x.winRate*100).toFixed(0)+'%'}</td><td data-l="Profit factor">${x.profitFactor==null?'-':x.profitFactor>=99?'∞':x.profitFactor.toFixed(2)}</td><td data-l="PnL" class="${cls(x.pnl)}">${money(x.pnl,true)}</td><td data-l="Validasi"><span class="pill ${VER[x.verdict][1]}">${VER[x.verdict][0]}</span></td><td><button class="b sm" onclick="addDisc(${i})">Pantau</button></td></tr>`).join('')+'</table></div><div class="lbl" style="margin-top:8px">Early buyer sering adalah bot atau wallet sekali pakai; "Data kurang" berarti wallet belum punya 20 posisi tertutup di 100 transaksi terakhir. Uji lebih dalam di tab Analytics setelah dipantau.</div>';
 }
 async function addDisc(i){
   const x=discRows[i];
