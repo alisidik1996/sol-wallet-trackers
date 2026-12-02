@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solana Wallet Tracker</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--line:#e8eaee;--tx:#1c2430;--mut:#6b7686;--g:#0f9d6b;--r:#e5484d;--p:#5b5bd6;--pl:#eeeefc}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:16px 28px;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px}
+h1{font-size:18px;margin:0;font-weight:700;color:var(--tx);letter-spacing:-.01em}
+main{max-width:1100px;margin:0 auto;padding:24px 20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:18px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+.grid .card{margin:0}.lbl{color:var(--mut);font-size:12px}.big{font-size:22px;font-weight:650;margin-top:4px;letter-spacing:-.01em}
+.tabs{display:flex;gap:4px;margin-bottom:20px;background:#eceef2;padding:4px;border-radius:10px;width:fit-content;max-width:100%;overflow-x:auto}
+.tabs button{background:none;border:0;color:var(--mut);padding:7px 14px;border-radius:8px;cursor:pointer;font:inherit;font-weight:500;white-space:nowrap}
+.tabs button:hover{color:var(--tx)}
+.tabs button.on{background:#fff;color:var(--tx);box-shadow:0 1px 3px rgba(16,24,40,.12)}
+input{background:#fff;border:1px solid #d9dce3;color:var(--tx);padding:8px 11px;border-radius:8px;font:inherit}
+input:focus{outline:2px solid var(--pl);border-color:var(--p)}
+button.b{background:var(--p);color:#fff;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font:inherit;font-weight:500}
+button.b:hover{filter:brightness(.94)}
+button.b.sm{padding:4px 10px;font-size:12px}button.b.gray{background:#eceef2;color:var(--mut)}button.b.red{background:#fdecec;color:var(--r)}button.b.on{background:#e3f6ee;color:var(--g)}
+table{width:100%;border-collapse:collapse;margin-top:8px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);font-size:13px}
+th{color:var(--mut);font-weight:500;font-size:12px}tr:last-child td{border-bottom:0}
+.g{color:var(--g)}.r{color:var(--r)}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.warn{background:#fff7e6;border:1px solid #f5d98b;color:#7a5200;padding:10px 14px;border-radius:10px;margin-bottom:16px}
+a{color:var(--p);text-decoration:none}a:hover{text-decoration:underline}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+.chip{display:inline-block;background:#eeeefc;color:#4040b0;border-radius:999px;padding:2px 10px;font-size:12px;margin:0 4px 4px 0}code{background:#f1f2f5;padding:1px 5px;border-radius:4px}
+</style></head><body>
+<header><h1>Solana Wallet Tracker</h1><span class="lbl">Simulasi copytrade • data Helius • bukan uang sungguhan</span></header>
+<main>
+<div id="warn"></div>
+<div class="tabs"><button data-t="dash" class="on">Dashboard</button><button data-t="wallets">Wallet &amp; Copytrade</button><button data-t="hist">Riwayat</button><button data-t="look">Cek Wallet</button><button data-t="ana">Analytics</button></div>
+
+<section id="dash">
+  <div class="grid" id="stats"></div>
+  <div class="card"><b>Posisi terbuka</b><table id="pos"></table></div>
+</section>
+
+<section id="wallets" hidden>
+  <div class="card"><div class="row">
+    <input id="wa" placeholder="Alamat wallet Solana" size="46"><input id="wl" placeholder="Label (opsional)">
+    <button class="b" onclick="addWallet()">Tambah</button></div></div>
+  <div class="card"><b>Pengaturan simulasi</b><div class="row" style="margin-top:8px">
+    <label class="lbl">SOL per copy-buy <input id="sb" type="number" step="0.01" min="0.01" style="width:90px"></label>
+    <label class="lbl">Fee+slippage % <input id="sf" type="number" step="0.1" min="0" style="width:80px"></label>
+    <button class="b" onclick="saveSettings()">Simpan</button>
+    <button class="b red" onclick="resetSim()" style="margin-left:auto">Reset saldo ke 1 SOL</button></div></div>
+  <div class="card"><b>Wallet dipantau</b><table id="wt"></table></div>
+</section>
+
+<section id="hist" hidden><div class="card"><table id="ht"></table></div></section>
+
+<section id="look" hidden>
+  <div class="card"><div class="row"><input id="la" placeholder="Alamat wallet" size="46"><button class="b" onclick="lookup()">Cek</button></div></div>
+  <div id="lres"></div>
+</section>
+
+<section id="ana" hidden>
+  <div class="card"><div class="row">
+    <button class="b" id="anab" onclick="runAnalytics()">Analisis semua wallet</button>
+    <label class="lbl">Kedalaman <select id="anap"><option value="1">100 tx</option><option value="3" selected>300 tx</option><option value="5">500 tx</option><option value="10">1000 tx</option></select></label>
+    <span class="lbl" id="anas"></span></div>
+    <div class="lbl" style="margin-top:8px">PnL realized dihitung dari beli→jual per token (average cost) dalam periode data yang diambil. Beberapa jual parsial pada satu token dihitung 1 posisi. Jual tanpa data beli diabaikan. Win rate = posisi tertutup yang untung / semua posisi tertutup. Baris merah = kandidat dieliminasi (PnL negatif, win rate &lt; 40%, atau loss beruntun ≥ 3).</div></div>
+  <div class="card" style="overflow-x:auto"><table id="anat"></table></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const sol=n=>(n??0).toFixed(4)+' SOL';
+const cls=n=>n>=0?'g':'r';
+const sh=a=>a.slice(0,4)+'…'+a.slice(-4);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json());
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  ['dash','wallets','hist','look','ana'].forEach(t=>$('#'+t).hidden=t!==b.dataset.t);
+});
+let settingsLoaded=false;
+async function refresh(){render(await api('/api/state'))}
+function render(s){
+  $('#warn').innerHTML=(!s.hasKey?'<div class="warn">HELIUS_API_KEY belum diisi. Buat file <b>.env</b> berisi <code>HELIUS_API_KEY=kunci_anda</code> lalu restart server.</div>':'')+(s.lastError?`<div class="warn">Error Helius: ${esc(s.lastError)}</div>`:'');
+  const pnl=s.equity-s.startBalance;
+  $('#stats').innerHTML=`
+   <div class="card"><div class="lbl">Saldo SOL</div><div class="big">${sol(s.balance)}</div></div>
+   <div class="card"><div class="lbl">Total ekuitas</div><div class="big">${sol(s.equity)}</div></div>
+   <div class="card"><div class="lbl">PnL total</div><div class="big ${cls(pnl)}">${pnl>=0?'+':''}${sol(pnl)} (${(pnl/s.startBalance*100).toFixed(1)}%)</div></div>
+   <div class="card"><div class="lbl">Jumlah trade (buy + sell)</div><div class="big">${s.trades.filter(t=>t.status==='ok').length}</div><div class="lbl">${s.trades.filter(t=>t.status==='ok'&&t.side==='buy').length} buy · ${s.trades.filter(t=>t.status==='ok'&&t.side==='sell').length} sell · ${s.positions.length} posisi terbuka</div></div>`;
+  $('#pos').innerHTML='<tr><th>Token</th><th>Jumlah</th><th>Modal</th><th>Nilai</th><th>PnL</th><th>Sumber</th></tr>'+
+    (s.positions.map(p=>`<tr><td><a target="_blank" href="https://dexscreener.com/solana/${esc(p.mint)}">${esc(p.symbol)}</a></td><td>${p.amount.toPrecision(6)}</td><td>${sol(p.costSol)}</td><td>${sol(p.value)}</td><td class="${cls(p.pnl)}">${sol(p.pnl)}</td><td class="mono">${sh(p.source)}</td></tr>`).join('')||'<tr><td colspan=6 class="lbl">Belum ada posisi</td></tr>');
+  if(!settingsLoaded){$('#sb').value=s.settings.buySol;$('#sf').value=s.settings.feePct;settingsLoaded=true}
+  $('#wt').innerHTML='<tr><th>Label</th><th>Alamat</th><th>Copytrade</th><th></th></tr>'+
+    (s.wallets.map(w=>`<tr><td>${esc(w.label)}</td><td class="mono"><a href="#" onclick="goLook('${esc(w.address)}');return false">${esc(w.address)}</a></td>
+     <td><button class="b sm ${w.copy?'on':'gray'}" onclick="toggle('${esc(w.address)}')">${w.copy?'AKTIF':'MATI'}</button></td>
+     <td><button class="b sm red" onclick="del('${esc(w.address)}')">Hapus</button></td></tr>`).join('')||'<tr><td colspan=4 class="lbl">Belum ada wallet</td></tr>');
+  $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
+    (s.trades.map(t=>`<tr><td>${new Date(t.time).toLocaleString()}</td><td class="${t.side==='buy'?'g':'r'}">${t.side.toUpperCase()}</td><td>${esc(t.label)}</td><td class="mono">${sh(t.mint)}</td><td>${esc(t.venue||"-")}</td><td>${(t.sol||0).toFixed(4)}</td><td>${t.price.toExponential(3)}</td><td class="${cls(t.pnl||0)}">${t.pnl!=null?t.pnl.toFixed(4):'-'}</td><td>${esc(t.status)}</td></tr>`).join('')||'<tr><td colspan=9 class="lbl">Belum ada trade</td></tr>');
+}
+async function addWallet(){const r=await api('/api/wallets',{address:$('#wa').value.trim(),label:$('#wl').value.trim()});if(r.error)alert(r.error);else{$('#wa').value=$('#wl').value='';refresh()}}
+const toggle=async a=>{await api('/api/wallets/toggle',{address:a});refresh()};
+const del=async a=>{if(confirm('Hapus wallet?')){await api('/api/wallets/delete',{address:a});refresh()}};
+async function saveSettings(){await api('/api/settings',{buySol:$('#sb').value,feePct:$('#sf').value});refresh()}
+async function resetSim(){if(confirm('Reset saldo, posisi, dan riwayat?')){await api('/api/reset',{});settingsLoaded=false;refresh()}}
+function goLook(a){document.querySelector('[data-t=look]').click();$('#la').value=a;lookup()}
+async function lookup(){
+  const a=$('#la').value.trim();$('#lres').innerHTML='<div class="card">Memuat…</div>';
+  const r=await api('/api/wallet?address='+encodeURIComponent(a));
+  if(r.error){$('#lres').innerHTML=`<div class="card r">${esc(r.error)}</div>`;return}
+  const swaps=r.txs.filter(t=>t.swap);
+  const vc={};swaps.forEach(t=>vc[t.swap.venue]=(vc[t.swap.venue]||0)+1);
+  const chips=Object.entries(vc).sort((a,b)=>b[1]-a[1]).map(([v,n])=>`<span class="chip">${esc(v)} <b>${n}</b></span>`).join(' ');
+  $('#lres').innerHTML=`<div class="card"><div class="lbl">Saldo</div><div class="big">${sol(r.sol)}</div></div>
+  <div class="card"><b>Buy / Sell memecoin</b> <span class="lbl">(${swaps.length} dari ${r.txs.length} transaksi terakhir)</span><div style="margin:8px 0">${chips}</div>
+  <table><tr><th>Waktu</th><th>Sisi</th><th>Token</th><th>Jumlah token</th><th>SOL</th><th>Harga (SOL)</th><th>Venue</th></tr>`+
+  (swaps.map(t=>{const s=t.swap;return `<tr><td>${new Date(t.time).toLocaleString()}</td>
+   <td class="${s.side==='buy'?'g':'r'}"><b>${s.side.toUpperCase()}</b></td>
+   <td><a target="_blank" href="https://dexscreener.com/solana/${esc(s.mint)}" class="mono">${sh(s.mint)}</a></td>
+   <td>${s.tokenAmount.toLocaleString(undefined,{maximumFractionDigits:2})}</td><td>${s.sol.toFixed(4)}</td>
+   <td class="mono">${(s.sol/s.tokenAmount).toExponential(3)}</td>
+   <td><a target="_blank" href="https://solscan.io/tx/${esc(t.signature)}">${esc(s.venue||t.source||'lihat')}</a></td></tr>`}).join('')||'<tr><td colspan=7 class="lbl">Tidak ada buy/sell terdeteksi</td></tr>')+'</table></div>';
+}let anaRows=[],anaSort='pnl';
+function renderAna(){
+  const rows=[...anaRows].sort((a,b)=>anaSort==='wr'?(b.winRate??-1)-(a.winRate??-1):anaSort==='n'?b.closed-a.closed:b.pnl-a.pnl);
+  const H=(k,l)=>`<th style="cursor:pointer" onclick="anaSort='${k}';renderAna()">${l}${anaSort===k?' ▼':''}</th>`;
+  $('#anat').innerHTML=`<tr><th>Wallet</th><th>Buy</th><th>Sell</th>${H('n','Posisi tertutup')}<th>Win/Loss</th>${H('wr','Win rate')}${H('pnl','PnL (SOL)')}<th>Rata² win</th><th>Rata² loss</th><th>Loss beruntun (maks / kini)</th><th>Posisi terbuka</th><th>Periode</th></tr>`+
+  (rows.map(r=>{
+    if(r.error)return `<tr><td>${esc(r.label)}</td><td colspan=10 class="r">${esc(r.error)}</td></tr>`;
+    const bad=r.closed>=3&&(r.pnl<0||r.winRate<0.4||r.maxLossStreak>=3);
+    const per=r.from?Math.max(1,Math.round((r.to-r.from)/864e5))+' hari':'-';
+    return `<tr style="${bad?'background:#fdf1f1':''}"><td><b>${esc(r.label)}</b><div class="mono lbl">${sh(r.address)}</div></td>
+     <td>${r.buys}</td><td>${r.sells}${r.unmatchedSells?` <span class="lbl" title="jual tanpa data beli">(${r.unmatchedSells} diabaikan)</span>`:''}</td><td>${r.closed}</td>
+     <td><span class="g">${r.wins}</span> / <span class="r">${r.losses}</span></td>
+     <td class="${r.winRate==null?'':r.winRate>=0.5?'g':'r'}">${r.winRate==null?'-':(r.winRate*100).toFixed(0)+'%'}</td>
+     <td class="${cls(r.pnl)}"><b>${r.pnl>=0?'+':''}${r.pnl.toFixed(3)}</b></td>
+     <td class="g">${r.avgWin.toFixed(3)}</td><td class="r">${r.avgLoss.toFixed(3)}</td>
+     <td class="${r.maxLossStreak>=3?'r':''}">${r.maxLossStreak} / ${r.currentLossStreak}</td><td>${r.openPositions}</td><td>${per}<div class="lbl">${r.swaps} swap</div></td></tr>`}).join('')||'<tr><td class="lbl">Belum ada data. Klik "Analisis semua wallet".</td></tr>');
+}
+async function runAnalytics(){
+  const s=await api('/api/state'); anaRows=[]; $('#anab').disabled=true;
+  for(let i=0;i<s.wallets.length;i++){
+    const w=s.wallets[i]; $('#anas').textContent=`Menganalisis ${i+1}/${s.wallets.length}: ${w.label}…`;
+    const r=await api('/api/analytics?address='+w.address+'&pages='+$('#anap').value);
+    anaRows.push({...r,address:w.address,label:w.label}); renderAna();
+  }
+  $('#anas').textContent='Selesai'; $('#anab').disabled=false;
+}
+const es=new EventSource('/api/stream');
+es.onmessage=e=>render(JSON.parse(e.data));
+refresh();
+</script></body></html>

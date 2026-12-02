@@ -1,0 +1,313 @@
+// Solana Wallet Tracker + Simulasi Copytrade (Helius). Tanpa dependency, Node 18+.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+// ---- env ----
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+  for (const l of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const m = l.match(/^\s*([A-Z_]+)\s*=\s*(.*)\s*$/);
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+}
+const KEY = process.env.HELIUS_API_KEY;
+const PORT = process.env.PORT || 3000;
+const POLL_MS = 15000;
+const WSOL = 'So11111111111111111111111111111111111111112';
+const DATA = path.join(__dirname, 'data', 'sim.json');
+
+// ---- state ----
+const fresh = () => ({
+  startBalance: 1, balance: 1,
+  settings: { buySol: 0.1, feePct: 0.5 },
+  wallets: [],      // {address,label,copy,since}
+  positions: {},    // mint -> {mint,symbol,amount,costSol,source,lastPrice}
+  trades: [],       // riwayat simulasi
+  seen: {},         // signature -> true
+});
+let state = fresh();
+if (fs.existsSync(DATA)) try { state = { ...fresh(), ...JSON.parse(fs.readFileSync(DATA, 'utf8')) }; } catch {}
+const save = () => { fs.mkdirSync(path.dirname(DATA), { recursive: true }); fs.writeFileSync(DATA, JSON.stringify(state, null, 1)); };
+
+// ---- helius ----
+async function rpc(method, params) {
+  const r = await fetch(`https://mainnet.helius-rpc.com/?api-key=${KEY}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message);
+  return j.result;
+}
+async function enhancedTxs(address, limit = 30, before) {
+  let r;
+  for (let i = 0; i < 4; i++) {
+    r = await fetch(`https://api.helius.xyz/v0/addresses/${address}/transactions?api-key=${KEY}&limit=${limit}${before ? `&before=${before}` : ''}`);
+    if (r.status !== 429) break;
+    await new Promise(ok => setTimeout(ok, 1500 * (i + 1))); // kena rate limit, coba lagi
+  }
+  if (!r.ok) throw new Error(`Helius ${r.status}: ${(await r.text()).slice(0, 150)}`);
+  return r.json();
+}
+
+// Deteksi buy/sell memecoin dari sudut pandang wallet (events.swap Helius sering kosong,
+// jadi dihitung dari arus token + perubahan saldo SOL wallet).
+const STABLE = new Set(['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']);
+function parseSwapCore(tx, wallet) {
+  if (!wallet) return null;
+  const net = {};
+  let wsolIn = 0, wsolOut = 0;
+  for (const t of tx.tokenTransfers || []) {
+    const amt = Number(t.tokenAmount) || 0;
+    const inn = t.toUserAccount === wallet, out = t.fromUserAccount === wallet;
+    if (t.mint === WSOL) { if (inn) wsolIn += amt; if (out) wsolOut += amt; continue; }
+    if (STABLE.has(t.mint)) continue;
+    if (inn) net[t.mint] = (net[t.mint] || 0) + amt;
+    if (out) net[t.mint] = (net[t.mint] || 0) - amt;
+  }
+  const moved = Object.entries(net).filter(([, v]) => Math.abs(v) > 1e-9);
+  if (moved.length !== 1) return null; // bukan swap sederhana SOL <-> 1 token
+  const [mint, delta] = moved[0];
+  const nat = ((tx.accountData || []).find(a => a.account === wallet)?.nativeBalanceChange || 0) / 1e9;
+  if (delta > 0) {
+    const sol = Math.max(-nat, wsolOut - wsolIn);
+    return sol > 0.0005 ? { side: 'buy', mint, tokenAmount: delta, sol } : null;
+  }
+  const sol = Math.max(nat, wsolIn - wsolOut);
+  return sol > 0.0005 ? { side: 'sell', mint, tokenAmount: -delta, sol } : null;
+}
+// Nama venue dari program ID yang dipanggil transaksi (lebih akurat dari field `source` Helius)
+const VENUES = {
+  '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P': 'Pump.fun',
+  'pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA': 'PumpSwap',
+  'LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj': 'Bonk.fun / Raydium LaunchLab',
+  '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8': 'Raydium AMM',
+  'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C': 'Raydium CPMM',
+  'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK': 'Raydium CLMM',
+  'whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc': 'Orca Whirlpool',
+  '9W959DqEETiGZocYWCQPaJ6sBmUzgfxXfqGeTEdp3aQP': 'Orca',
+  'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo': 'Meteora DLMM',
+  'Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB': 'Meteora',
+  'cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG': 'Meteora',
+};
+const JUPITER = new Set(['JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4', 'JUP4Fb2cqiRUcaTHdrPC8h2gNsA2ETXiPDD33WcGuJB']);
+function venueOf(tx) {
+  const progs = new Set();
+  for (const i of tx.instructions || []) { progs.add(i.programId); for (const j of i.innerInstructions || []) progs.add(j.programId); }
+  const dex = [...new Set([...progs].map(p => VENUES[p]).filter(Boolean))];
+  const jup = [...progs].some(p => JUPITER.has(p));
+  if (jup) return dex.length ? 'Jupiter › ' + dex.join(' + ') : 'Jupiter';
+  return dex.length ? dex.join(' + ') : (tx.source || 'Lainnya');
+}
+function parseSwap(tx, wallet) {
+  const s = parseSwapCore(tx, wallet);
+  if (s) s.venue = venueOf(tx, s.mint, wallet);
+  return s;
+}
+// ---- analytics per wallet ----
+async function analyze(address, pages = 3) {
+  let all = [], before;
+  for (let i = 0; i < pages; i++) {
+    const txs = await enhancedTxs(address, 100, before);
+    all = all.concat(txs);
+    if (txs.length < 100) break;
+    before = txs[txs.length - 1].signature;
+  }
+  const swaps = all.map(t => ({ t, s: parseSwap(t, address) })).filter(x => x.s && x.t.timestamp)
+    .sort((a, b) => a.t.timestamp - b.t.timestamp);
+  const pos = {}; const closed = [];
+  let buys = 0, sells = 0, unmatched = 0;
+  for (const { t, s } of swaps) {
+    if (s.side === 'buy') {
+      buys++;
+      const p = pos[s.mint] || (pos[s.mint] = { amount: 0, cost: 0, peak: 0, realized: 0, spent: 0 });
+      p.amount += s.tokenAmount; p.cost += s.sol; p.spent += s.sol; p.peak = Math.max(p.peak, p.amount);
+    } else {
+      sells++;
+      const p = pos[s.mint];
+      if (!p || p.amount <= 0) { unmatched++; continue; } // beli terjadi sebelum periode data
+      const frac = Math.min(1, s.tokenAmount / p.amount);
+      const cost = p.cost * frac;
+      p.realized += s.sol - cost;
+      p.amount -= p.amount * frac; p.cost -= cost;
+      // satu posisi (beli lalu jual sebagian/seluruhnya) dihitung 1 trade saat sisa <= 1% dari puncak
+      if (p.amount <= p.peak * 0.01) { closed.push({ time: t.timestamp * 1000, mint: s.mint, pnl: p.realized, cost: p.spent }); delete pos[s.mint]; }
+    }
+  }
+  const wins = closed.filter(c => c.pnl > 0), losses = closed.filter(c => c.pnl <= 0);
+  let streak = 0, maxLossStreak = 0;
+  for (const c of closed) { streak = c.pnl > 0 ? 0 : streak + 1; maxLossStreak = Math.max(maxLossStreak, streak); }
+  const sum = a => a.reduce((x, c) => x + c.pnl, 0);
+  return {
+    address, scannedTx: all.length, swaps: swaps.length, buys, sells, unmatchedSells: unmatched,
+    closed: closed.length, wins: wins.length, losses: losses.length,
+    winRate: closed.length ? wins.length / closed.length : null,
+    pnl: sum(closed) + Object.values(pos).reduce((x, p) => x + p.realized, 0), avgWin: wins.length ? sum(wins) / wins.length : 0, avgLoss: losses.length ? sum(losses) / losses.length : 0,
+    maxLossStreak, currentLossStreak: streak, openPositions: Object.keys(pos).length,
+    from: swaps[0]?.t.timestamp * 1000 || null, to: swaps.at(-1)?.t.timestamp * 1000 || null,
+  };
+}
+const anCache = {};
+
+// ---- harga (DexScreener, gratis) ----
+const priceCache = {};
+async function tokenInfo(mint) {
+  return priceCache[mint] || null;
+}
+// Ambil harga banyak token sekaligus (DexScreener maks 30 per request), cache 3 detik
+async function prefetchPrices(mints) {
+  const stale = mints.filter(m => !priceCache[m] || Date.now() - priceCache[m].t > 3000);
+  for (let i = 0; i < stale.length; i += 30) {
+    const chunk = stale.slice(i, i + 30);
+    try {
+      const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${chunk.join(',')}`);
+      const j = await r.json();
+      const best = {};
+      for (const p of j.pairs || []) {
+        if (p.chainId !== 'solana' || p.quoteToken?.address !== WSOL) continue;
+        const m = p.baseToken.address;
+        if (!best[m] || (p.liquidity?.usd || 0) > (best[m].liquidity?.usd || 0)) best[m] = p;
+      }
+      for (const [m, p] of Object.entries(best)) priceCache[m] = { t: Date.now(), priceSol: Number(p.priceNative), symbol: p.baseToken.symbol };
+    } catch {}
+  }
+}
+
+// ---- copytrade ----
+function copy(wallet, tx, sw) {
+  const price = sw.sol / sw.tokenAmount; // harga eksekusi target (SOL/token)
+  const fee = state.settings.feePct / 100;
+  const base = { venue: sw.venue, time: tx.timestamp * 1000, signature: tx.signature, wallet: wallet.address, label: wallet.label, mint: sw.mint, price };
+  if (sw.side === 'buy') {
+    const spend = Math.min(state.settings.buySol, state.balance);
+    if (spend <= 0.0001) { state.trades.unshift({ ...base, side: 'buy', status: 'skip: saldo habis', sol: 0, amount: 0 }); return; }
+    const amount = (spend * (1 - fee)) / price;
+    state.balance -= spend;
+    const p = state.positions[sw.mint] || { mint: sw.mint, symbol: sw.mint.slice(0, 4), amount: 0, costSol: 0, source: wallet.address };
+    p.amount += amount; p.costSol += spend; p.lastPrice = price;
+    state.positions[sw.mint] = p;
+    state.trades.unshift({ ...base, side: 'buy', status: 'ok', sol: spend, amount });
+  } else {
+    const p = state.positions[sw.mint];
+    if (!p || p.source !== wallet.address || p.amount <= 0) return; // hanya jual posisi hasil copy wallet ini
+    const proceeds = p.amount * price * (1 - fee);
+    state.balance += proceeds;
+    state.trades.unshift({ ...base, side: 'sell', status: 'ok', sol: proceeds, amount: p.amount, pnl: proceeds - p.costSol });
+    delete state.positions[sw.mint];
+  }
+}
+
+let lastError = null;
+function processTx(w, tx) {
+  if (state.seen[tx.signature] || tx.timestamp * 1000 < w.since) return;
+  state.seen[tx.signature] = true;
+  const sw = parseSwap(tx, w.address);
+  if (sw && sw.tokenAmount > 0 && sw.sol > 0) copy(w, tx, sw);
+}
+
+async function poll() {
+  if (!KEY) return;
+  for (const w of state.wallets.filter(w => w.copy)) {
+    try {
+      const txs = await enhancedTxs(w.address);
+      for (const tx of txs.sort((a, b) => a.timestamp - b.timestamp)) processTx(w, tx);
+      lastError = null;
+    } catch (e) { lastError = e.message; }
+  }
+  state.trades = state.trades.slice(0, 500);
+  const sigs = Object.keys(state.seen); if (sigs.length > 5000) for (const s of sigs.slice(0, 2500)) delete state.seen[s];
+  save(); broadcast();
+}
+setInterval(poll, POLL_MS);
+
+// ---- SSE: dorong state ke browser ----
+const clients = new Set(); let bt = null;
+function broadcast() {
+  if (!clients.size || bt) return;
+  bt = setTimeout(async () => {
+    bt = null;
+    try { const data = JSON.stringify(await snapshot()); for (const c of clients) c.write(`data: ${data}\n\n`); } catch {}
+  }, 300);
+}
+setInterval(broadcast, 3000); // juga menyegarkan harga DexScreener (cadangan)
+
+async function snapshot() {
+  let value = 0;
+  const positions = [];
+  await prefetchPrices(Object.keys(state.positions));
+  for (const p of Object.values(state.positions)) {
+    const info = await tokenInfo(p.mint);
+    if (info) { p.symbol = info.symbol; p.lastPrice = info.priceSol; }
+    const v = p.amount * (p.lastPrice || 0);
+    value += v;
+    positions.push({ ...p, value: v, pnl: v - p.costSol });
+  }
+  return { ...state, seen: undefined, positions, equity: state.balance + value, hasKey: !!KEY, lastError };
+}
+
+// ---- http ----
+const send = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+const body = (req) => new Promise(r => { let b = ''; req.on('data', c => b += c); req.on('end', () => { try { r(JSON.parse(b || '{}')); } catch { r({}); } }); });
+const validAddr = a => typeof a === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a);
+
+http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  try {
+    if (url.pathname === '/api/state') return send(res, 200, await snapshot());
+    if (url.pathname === '/api/stream') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      clients.add(res); req.on('close', () => clients.delete(res));
+      res.write(`data: ${JSON.stringify(await snapshot())}\n\n`);
+      return;
+    }
+    if (url.pathname === '/api/analytics') {
+      const a = url.searchParams.get('address');
+      if (!validAddr(a)) return send(res, 400, { error: 'Alamat tidak valid' });
+      const c = anCache[a];
+      if (c && Date.now() - c.t < 300000 && !url.searchParams.get('fresh')) return send(res, 200, c.v);
+      const v = await analyze(a, Math.min(10, Number(url.searchParams.get('pages')) || 3));
+      anCache[a] = { t: Date.now(), v };
+      return send(res, 200, v);
+    }
+    if (url.pathname === '/api/wallet' && req.method === 'GET') {
+      const a = url.searchParams.get('address');
+      if (!validAddr(a)) return send(res, 400, { error: 'Alamat tidak valid' });
+      const [bal, txs] = await Promise.all([rpc('getBalance', [a]), enhancedTxs(a, 100)]);
+      const items = txs.map(t => ({ signature: t.signature, time: t.timestamp * 1000, type: t.type, source: t.source, description: t.description, swap: parseSwap(t, a) }));
+      return send(res, 200, { address: a, sol: bal.value / 1e9, txs: items });
+    }
+    if (url.pathname === '/api/wallets' && req.method === 'POST') {
+      const b = await body(req);
+      if (!validAddr(b.address)) return send(res, 400, { error: 'Alamat tidak valid' });
+      if (!state.wallets.find(w => w.address === b.address)) state.wallets.push({ address: b.address, label: b.label || b.address.slice(0, 6), copy: false, since: Date.now() });
+      save(); return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/wallets/toggle' && req.method === 'POST') {
+      const b = await body(req); const w = state.wallets.find(w => w.address === b.address);
+      if (w) { w.copy = !w.copy; if (w.copy) w.since = Date.now(); } // hanya swap setelah copy dinyalakan
+      save(); return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/wallets/delete' && req.method === 'POST') {
+      const b = await body(req); state.wallets = state.wallets.filter(w => w.address !== b.address);
+      save(); return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/settings' && req.method === 'POST') {
+      const b = await body(req);
+      const buy = Number(b.buySol), fee = Number(b.feePct);
+      if (buy > 0 && buy <= 1000) state.settings.buySol = buy;
+      if (fee >= 0 && fee < 50) state.settings.feePct = fee;
+      save(); return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/reset' && req.method === 'POST') {
+      const keep = { wallets: state.wallets.map(w => ({ ...w, copy: false })), settings: state.settings };
+      state = { ...fresh(), ...keep }; save(); return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/poll' && req.method === 'POST') { await poll(); return send(res, 200, { ok: true }); }
+    // static
+    const file = path.join(__dirname, 'public', url.pathname === '/' ? 'index.html' : path.normalize(url.pathname).replace(/^(\.\.[\\/])+/, ''));
+    if (!file.startsWith(path.join(__dirname, 'public')) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain' });
+    res.end(fs.readFileSync(file));
+  } catch (e) { send(res, 500, { error: e.message }); }
+}).listen(PORT, () => console.log(`Wallet Tracker jalan di http://localhost:${PORT}${KEY ? '' : '  (HELIUS_API_KEY belum diisi di .env)'}`));
