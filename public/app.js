@@ -17,6 +17,13 @@ async function copyAddr(a,btn){
   const o=btn.textContent;btn.textContent='✓';btn.classList.add('ok');setTimeout(()=>{btn.textContent=o;btn.classList.remove('ok')},1200);
 }
 
+// ---- badge status trade ----
+function statusBadge(st){
+  if(st==='ok')return '<span class="badge ok">Berhasil</span>';
+  if(st.startsWith('skip'))return `<span class="badge skip">Dilewati</span><div class="sub">${esc(st.replace(/^skip:\s*/,''))}</div>`;
+  return `<span class="badge">${esc(st)}</span>`;
+}
+
 // ---- format angka ----
 const usd=n=>SOLUSD?(n<0?'-':'')+'$'+Math.abs(n*SOLUSD).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'';
 // SOL di atas, USD kecil di bawah; signed=true menambah tanda +
@@ -127,7 +134,7 @@ function render(s){
      <td data-l="Copytrade"><button class="b sm ${w.copy?'on':'gray'}" onclick="toggle('${esc(w.address)}')">${w.copy?'AKTIF':'MATI'}</button></td>
      <td><button class="b sm red" onclick="del('${esc(w.address)}')">Hapus</button></td></tr>`).join('')||'<tr><td colspan=4 class="lbl">Belum ada wallet</td></tr>');
   $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Risiko</th><th>Info entry</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
-    (filteredTrades().map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Risiko">${sec(t.mint)}</td><td data-l="Info entry">${t.side==='buy'&&t.status==='ok'?entryInfo(t.info,t.mint,t.time):'-'}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${esc(t.status)}${t.reason?`<div class="sub">${esc(t.reason)}</div>`:''}</td></tr>`).join('')||'<tr><td colspan=11 class="lbl">Tidak ada trade yang cocok</td></tr>');
+    (filteredTrades().map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Risiko">${sec(t.mint)}</td><td data-l="Info entry">${t.side==='buy'&&t.status==='ok'?entryInfo(t.info,t.mint,t.time):'-'}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${statusBadge(t.status)}${t.reason?`<div class="sub">${esc(t.reason)}</div>`:''}</td></tr>`).join('')||'<tr><td colspan=11 class="lbl">Tidak ada trade yang cocok</td></tr>');
   drawPnl();
   renderSummary(s);
   if(!eqStarted){eqStarted=true;drawEquity()}
