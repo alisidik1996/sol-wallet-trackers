@@ -37,6 +37,7 @@ code{background:var(--card2);padding:1px 5px;border-radius:4px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-bottom:18px}.grid2 .card{margin:0}
 .chartbox{position:relative;height:230px;margin-top:10px}
 .chartbox .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:13px;text-align:center;padding:0 16px}
+.live .ls{display:none}
 .live{margin-left:auto;display:inline-flex;align-items:center;gap:8px;font-size:12px;padding:5px 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg2);white-space:nowrap}
 .live i{width:8px;height:8px;border-radius:50%;background:var(--g);box-shadow:0 0 0 0 rgba(34,211,154,.6);animation:pulse 2s infinite}
 .live.off{color:#ffb4bd;border-color:rgba(255,93,115,.5);background:var(--rbg)}
@@ -77,8 +78,13 @@ sub{font-size:.7em}
 
 /* ---- HP: tabel jadi kartu per baris ---- */
 @media (max-width:760px){
-  header{padding:12px 14px;gap:10px;flex-wrap:wrap}.hd{display:none}
-  .live{font-size:11px;padding:4px 10px;margin-left:0}
+  header{padding:10px 12px;gap:8px;flex-wrap:nowrap}.hd{display:none}
+  h1{font-size:16px;white-space:nowrap}
+  .live{font-size:11px;padding:4px 10px;margin-left:auto}
+  .live .lt{display:none}.live .ls{display:inline}
+  .tabs{width:100%;scrollbar-width:thin;-webkit-mask-image:linear-gradient(90deg,transparent,#000 5%,#000 92%,transparent);mask-image:linear-gradient(90deg,transparent,#000 5%,#000 92%,transparent)}
+  .tabs button{padding:7px 12px}
+  td>.pill,td>.badge,td>.addr,td>button{justify-self:end}
   main{padding:14px 10px}
   .card{padding:12px}.big{font-size:19px}
   .grid{grid-template-columns:1fr 1fr;gap:10px}

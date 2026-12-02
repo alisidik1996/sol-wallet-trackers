@@ -103,6 +103,7 @@ let alignT=null;
 new MutationObserver(()=>{clearTimeout(alignT);alignT=setTimeout(alignTables,30)}).observe(document.querySelector('main'),{childList:true,subtree:true});
 
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
+  {const tb=b.parentElement;tb.scrollTo({left:b.offsetLeft-(tb.clientWidth-b.offsetWidth)/2,behavior:'smooth'})} // tab aktif selalu terlihat di layar sempit (tanpa menggeser halaman)
   document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
   ['dash','wallets','hist','look','ana','disc'].forEach(t=>$('#'+t).hidden=t!==b.dataset.t);
 });
@@ -296,7 +297,8 @@ function paintLive(){
   const ok=streamOk&&age!==null&&age<=10; // server mengirim data tiap 3 detik
   $('#live').classList.toggle('off',!ok);
   const hh=lastMsg?new Date(lastMsg).toLocaleTimeString('id-ID'):'-';
-  $('#live span').textContent=ok?`Live · update ${hh} (${age} dtk lalu)`:(lastMsg?`Terputus · data terakhir ${hh} (${age} dtk lalu)`:'Menghubungkan…');
+  $('#live .ls').textContent=ok?'Live':(lastMsg?'Terputus':'…');
+  $('#live .lt').textContent=ok?`Live · update ${hh} (${age} dtk lalu)`:(lastMsg?`Terputus · data terakhir ${hh} (${age} dtk lalu)`:'Menghubungkan…');
 }
 setInterval(paintLive,1000);
 // ---- filter, cari, dan export riwayat ----
