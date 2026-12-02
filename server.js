@@ -27,6 +27,7 @@ const fresh = () => ({
   trades: [],       // riwayat simulasi
   seen: {},         // signature -> true
   security: {},     // mint -> hasil skor keamanan
+  signals: [],      // sinyal exit: [{t,mint,kind,text}]
   tokens: {},       // mint -> {symbol,name,image} (metadata untuk tampilan)
   equityHistory: [], // [{t,equity,balance}] untuk grafik
 });
@@ -326,7 +327,7 @@ async function checkToken(mint) {
 
   // top 10 holder, di luar pool dan alamat burn
   const top = (largest?.value || []).slice(0, 20);
-  let top10Pct = null, poolPct = 0;
+  let top10Pct = null, poolPct = 0, watchHolders = [];
   if (top.length && supply > 0) {
     const accs = await rpc('getMultipleAccounts', [top.map(t => t.address), { encoding: 'jsonParsed' }]);
     const real = [];
@@ -335,9 +336,10 @@ async function checkToken(mint) {
       const amt = Number(t.amount);
       if (!owner) return;
       if (BURN.has(owner) || POOL_AUTH.has(owner) || owner === pair?.pairAddress) poolPct += amt / supply * 100;
-      else real.push(amt);
+      else real.push({ acct: t.address, amt, owner });
     });
-    top10Pct = real.slice(0, 10).reduce((a, b) => a + b, 0) / supply * 100;
+    watchHolders = real.slice(0, 5).map(r => ({ acct: r.acct, owner: r.owner, amount: r.amt })); // dipantau untuk sinyal exit
+    top10Pct = real.slice(0, 10).reduce((a, b) => a + b.amt, 0) / supply * 100;
     if (top10Pct > 50) hit(25, 'high', `Top 10 holder menguasai ${top10Pct.toFixed(1)}% supply`);
     else if (top10Pct > 30) hit(12, 'med', `Top 10 holder menguasai ${top10Pct.toFixed(1)}% supply`);
   } else flags.push({ sev: 'info', text: 'Data holder tidak tersedia' });
@@ -350,7 +352,7 @@ async function checkToken(mint) {
     if (creator) {
       const ta = await rpc('getTokenAccountsByOwner', [creator, { mint }, { encoding: 'jsonParsed' }]);
       const held = (ta?.value || []).reduce((a, x) => a + Number(x.account.data.parsed.info.tokenAmount.amount), 0);
-      dev = { address: creator, pct: supply > 0 ? held / supply * 100 : 0 };
+      dev = { address: creator, pct: supply > 0 ? held / supply * 100 : 0, accts: (ta?.value || []).map(x => x.pubkey) };
       if (dev.pct > 5) hit(25, 'high', `Dev memegang ${dev.pct.toFixed(1)}% supply (di atas 5% = red flag)`);
       else if (dev.pct > 2) hit(8, 'med', `Dev memegang ${dev.pct.toFixed(1)}% supply`);
     } else flags.push({ sev: 'info', text: 'Dev tidak bisa ditentukan (token terlalu tua / terlalu ramai)' });
@@ -361,11 +363,12 @@ async function checkToken(mint) {
   flags.push({ sev: 'info', text: 'LP lock/burn: ' + lp });
 
   score = Math.max(0, Math.min(100, score));
-  return { mint, t: Date.now(), score, level: score >= 80 ? 'aman' : score >= 55 ? 'waspada' : 'bahaya', mintAuth, freezeAuth, top10Pct, poolPct, dev, lp, dex: pair?.dexId || null, pump: curve ? { complete: curve.complete, progress: curve.progress } : null, flags };
+  return { mint, t: Date.now(), score, level: score >= 80 ? 'aman' : score >= 55 ? 'waspada' : 'bahaya', mintAuth, freezeAuth, top10Pct, poolPct, dev, lp, dex: pair?.dexId || null, pump: curve ? { complete: curve.complete, progress: curve.progress } : null, watch: { holders: watchHolders, devAccts: dev?.accts || [] }, flags };
 }
 const secQ = [], secPending = new Set(); let secBusy = false;
 function queueSecurity(mint) {
-  if (state.security[mint] || secPending.has(mint)) return;
+  const c = state.security[mint]; // entri lama tanpa data pantauan holder dicek ulang sekali
+  if ((c && (c.watch || c.error)) || secPending.has(mint)) return;
   secPending.add(mint); secQ.push(mint); runSecQ();
 }
 async function runSecQ() {
@@ -405,6 +408,42 @@ async function attachEntryInfo(mint, trade) {
     save(); broadcast();
   } catch {}
 }
+
+// ---- sinyal exit: dev jual / holder besar jual (hanya untuk posisi terbuka) ----
+// Satu panggilan getTokenLargestAccounts per posisi tiap 60 detik. Akun yang keluar dari 20 teratas
+// dianggap bersaldo <= saldo terkecil di daftar (batas atas), jadi penurunan dihitung konservatif.
+async function watchSignals() {
+  for (const p of Object.values(state.positions)) {
+    const sec = state.security[p.mint];
+    if (!sec?.watch) continue;
+    try {
+      const res = await rpc('getTokenLargestAccounts', [p.mint]);
+      const list = res?.value || [];
+      const now = Object.fromEntries(list.map(x => [x.address, Number(x.amount)]));
+      const floor = list.length >= 20 ? Number(list[list.length - 1].amount) : 0; // akun yang hilang dari daftar <= floor
+      const targets = [
+        ...sec.watch.devAccts.map(a => ({ acct: a, kind: 'dev', label: 'Dev' })),
+        ...sec.watch.holders.map(h => ({ acct: h.acct, kind: 'holder', label: 'Top holder ' + h.owner.slice(0, 4) + '…' })),
+      ];
+      if (!p.watchBase) { // baseline = saldo saat pemantauan dimulai (sesudah posisi dibuka)
+        p.watchBase = Object.fromEntries(targets.map(x => [x.acct, now[x.acct] ?? floor]));
+        continue;
+      }
+      for (const x of targets) {
+        const base = p.watchBase[x.acct], cur = now[x.acct] ?? floor;
+        if (base == null || !(base > 0)) continue;
+        const drop = (base - cur) / base;
+        if (drop >= (x.kind === 'dev' ? 0.1 : 0.3)) {
+          state.signals.unshift({ t: Date.now(), mint: p.mint, kind: x.kind, text: `${x.label} menjual ~${(drop * 100).toFixed(0)}% holding-nya` });
+          p.signal = true; p.watchBase[x.acct] = cur; // baseline naik ke saldo terbaru agar tidak berulang
+        }
+      }
+    } catch {}
+  }
+  state.signals = state.signals.slice(0, 50);
+  save(); broadcast();
+}
+setInterval(() => { if (KEY && Object.keys(state.positions).length) watchSignals(); }, 60000);
 
 // ---- copytrade ----
 function copy(wallet, tx, sw) {
