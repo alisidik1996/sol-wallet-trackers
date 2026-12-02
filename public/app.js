@@ -138,6 +138,20 @@ function drawPnl(){
 }
 setInterval(drawEquity,30000);
 
+// ---- indikator live: status stream + waktu update terakhir ----
+let lastMsg=0,streamOk=false;
+function paintLive(){
+  const age=lastMsg?Math.round((Date.now()-lastMsg)/1000):null;
+  const ok=streamOk&&age!==null&&age<=10; // server mengirim data tiap 3 detik
+  $('#live').classList.toggle('off',!ok);
+  const hh=lastMsg?new Date(lastMsg).toLocaleTimeString('id-ID'):'-';
+  $('#live span').textContent=ok?`Live · update ${hh} (${age} dtk lalu)`:(lastMsg?`Terputus · data terakhir ${hh} (${age} dtk lalu)`:'Menghubungkan…');
+}
+setInterval(paintLive,1000);
 const es=new EventSource('/api/stream');
-es.onmessage=e=>render(JSON.parse(e.data));
+es.onopen=()=>{streamOk=true;paintLive()};
+es.onerror=()=>{streamOk=false;paintLive()}; // EventSource otomatis mencoba menyambung ulang
+es.onmessage=e=>{streamOk=true;lastMsg=Date.now();render(JSON.parse(e.data));paintLive()};
+// buka tab dari hash URL, mis. /#hist
+{const b=document.querySelector(`.tabs button[data-t="${location.hash.slice(1)}"]`);if(b)b.click()}
 refresh();
