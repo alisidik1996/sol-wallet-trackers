@@ -143,19 +143,25 @@ async function lookup(){
    <td data-l="Venue"><a target="_blank" href="https://solscan.io/tx/${esc(t.signature)}">${esc(s.venue||t.source||'lihat')}</a></td></tr>`}).join('')||'<tr><td colspan=8 class="lbl">Tidak ada buy/sell terdeteksi</td></tr>')+'</table></div>';
 }
 let anaRows=[],anaSort='pnl';
+const dur=ms=>{if(ms==null)return '-';const m=ms/6e4;if(m<1)return Math.round(ms/1000)+' dtk';if(m<60)return Math.round(m)+' mnt';const h=m/60;return h<48?h.toFixed(1)+' jam':(h/24).toFixed(1)+' hari'};
+const VER={lolos:['Lolos','aman'],gagal:['Gagal','bahaya'],'data-kurang':['Data kurang','waspada']};
+function showVerdict(i){
+  const r=anaRows[i];if(!r||!r.checks)return;
+  dialog({title:r.label+' · validasi smart money',msg:r.checks.map(c=>(c.ok?'✅ ':'❌ ')+c.text).join('\n')+'\n\nHanya PnL realized dari posisi tertutup. Rata-rata hold '+dur(r.avgHoldMs)+', median '+dur(r.medianHoldMs)+'.\nPeriode data terbatas pada transaksi yang diambil; pilih kedalaman lebih besar untuk menguji 20-30 trade.',ok:'Tutup',cancel:null});
+}
 function renderAna(){
   const rows=[...anaRows].sort((a,b)=>anaSort==='wr'?(b.winRate??-1)-(a.winRate??-1):anaSort==='n'?b.closed-a.closed:b.pnl-a.pnl);
   const H=(k,l)=>`<th style="cursor:pointer" onclick="anaSort='${k}';renderAna()">${l}${anaSort===k?' ▼':''}</th>`;
-  $('#anat').innerHTML=`<tr><th>Wallet</th><th>Buy</th><th>Sell</th>${H('n','Posisi tertutup')}<th>Win/Loss</th>${H('wr','Win rate')}${H('pnl','PnL')}<th>Rata² win</th><th>Rata² loss</th><th>Loss beruntun (maks / kini)</th><th>Posisi terbuka</th><th>Periode</th></tr>`+
+  $('#anat').innerHTML=`<tr><th>Wallet</th><th>Validasi</th><th>Buy</th><th>Sell</th>${H('n','Posisi tertutup')}<th>Win/Loss</th>${H('wr','Win rate')}<th>Profit factor</th>${H('pnl','PnL')}<th>Hold rata²</th><th>Rata² win</th><th>Rata² loss</th><th>Loss beruntun (maks / kini)</th><th>Posisi terbuka</th><th>Periode</th></tr>`+
   (rows.map(r=>{
-    if(r.error)return `<tr><td>${esc(r.label)}</td><td colspan=10 class="r">${esc(r.error)}</td></tr>`;
+    if(r.error)return `<tr><td>${esc(r.label)}</td><td colspan=14 class="r">${esc(r.error)}</td></tr>`;
     const bad=r.closed>=3&&(r.pnl<0||r.winRate<0.4||r.maxLossStreak>=3);
     const per=r.from?Math.max(1,Math.round((r.to-r.from)/864e5))+' hari':'-';
-    return `<tr class="${bad?'bad':''}"><td data-l="Wallet"><b>${esc(r.label)}</b><div class="mono sub">${sh(r.address)}</div></td>
+    return `<tr class="${bad?'bad':''}"><td data-l="Wallet"><b>${esc(r.label)}</b><div class="mono sub">${sh(r.address)}</div></td><td data-l="Validasi">${r.verdict?`<button class="pill ${VER[r.verdict][1]}" onclick="showVerdict(${anaRows.indexOf(r)})">${VER[r.verdict][0]}</button>`:'-'}</td>
      <td data-l="Buy">${r.buys}</td><td data-l="Sell">${r.sells}${r.unmatchedSells?` <span class="sub" title="jual tanpa data beli">(${r.unmatchedSells} diabaikan)</span>`:''}</td><td data-l="Posisi tertutup">${r.closed}</td>
      <td data-l="Win/Loss"><span class="g">${r.wins}</span> / <span class="r">${r.losses}</span></td>
      <td data-l="Win rate" class="${r.winRate==null?'':r.winRate>=0.5?'g':'r'}">${r.winRate==null?'-':(r.winRate*100).toFixed(0)+'%'}</td>
-     <td data-l="PnL" class="${cls(r.pnl)}"><b>${money(r.pnl,true)}</b></td>
+     <td data-l="Profit factor">${r.profitFactor==null?'-':r.profitFactor>=99?'∞':r.profitFactor.toFixed(2)}${r.bestShare!=null?`<div class="sub">terbaik ${(r.bestShare*100).toFixed(0)}% profit</div>`:''}</td><td data-l="PnL" class="${cls(r.pnl)}"><b>${money(r.pnl,true)}</b></td><td data-l="Hold rata²">${dur(r.avgHoldMs)}<div class="sub">median ${dur(r.medianHoldMs)}</div></td>
      <td data-l="Rata² win" class="g">${r.avgWin.toFixed(3)}</td><td data-l="Rata² loss" class="r">${r.avgLoss.toFixed(3)}</td>
      <td data-l="Loss beruntun" class="${r.maxLossStreak>=3?'r':''}">${r.maxLossStreak} / ${r.currentLossStreak}</td><td data-l="Posisi terbuka">${r.openPositions}</td><td data-l="Periode">${per}<div class="sub">${r.swaps} swap</div></td></tr>`}).join('')||'<tr><td class="lbl">Belum ada data. Klik "Analisis semua wallet".</td></tr>');
 }
