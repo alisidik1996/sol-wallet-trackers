@@ -127,7 +127,7 @@ async function analyze(address, pages = 3) {
   for (const { t, s } of swaps) {
     if (s.side === 'buy') {
       buys++;
-      const p = pos[s.mint] || (pos[s.mint] = { amount: 0, cost: 0, peak: 0, realized: 0, spent: 0 });
+      const p = pos[s.mint] || (pos[s.mint] = { amount: 0, cost: 0, peak: 0, realized: 0, spent: 0, t0: t.timestamp * 1000 });
       p.amount += s.tokenAmount; p.cost += s.sol; p.spent += s.sol; p.peak = Math.max(p.peak, p.amount);
     } else {
       sells++;
@@ -138,14 +138,32 @@ async function analyze(address, pages = 3) {
       p.realized += s.sol - cost;
       p.amount -= p.amount * frac; p.cost -= cost;
       // satu posisi (beli lalu jual sebagian/seluruhnya) dihitung 1 trade saat sisa <= 1% dari puncak
-      if (p.amount <= p.peak * 0.01) { closed.push({ time: t.timestamp * 1000, mint: s.mint, pnl: p.realized, cost: p.spent }); delete pos[s.mint]; }
+      if (p.amount <= p.peak * 0.01) { closed.push({ time: t.timestamp * 1000, mint: s.mint, pnl: p.realized, cost: p.spent, hold: t.timestamp * 1000 - p.t0 }); delete pos[s.mint]; }
     }
   }
   const wins = closed.filter(c => c.pnl > 0), losses = closed.filter(c => c.pnl <= 0);
   let streak = 0, maxLossStreak = 0;
   for (const c of closed) { streak = c.pnl > 0 ? 0 : streak + 1; maxLossStreak = Math.max(maxLossStreak, streak); }
   const sum = a => a.reduce((x, c) => x + c.pnl, 0);
+  // ---- validasi smart money (hanya dari PnL realized pada posisi yang sudah tertutup) ----
+  const winSum = sum(wins), lossSum = Math.abs(sum(losses)), closedPnl = sum(closed);
+  const best = wins.length ? Math.max(...wins.map(c => c.pnl)) : 0;
+  const bestShare = winSum > 0 ? best / winSum : null;
+  const pnlExBest = closedPnl - best;
+  const profitFactor = lossSum > 0 ? winSum / lossSum : (winSum > 0 ? 99 : null);
+  const holds = closed.map(c => c.hold).sort((a, b) => a - b);
+  const avgHoldMs = holds.length ? holds.reduce((a, b) => a + b, 0) / holds.length : null;
+  const medianHoldMs = holds.length ? holds[Math.floor(holds.length / 2)] : null;
+  const checks = [
+    { ok: closed.length >= 20, text: `Minimal 20 posisi tertutup (ada ${closed.length}${closed.length >= 30 ? ', kuat' : ''})` },
+    { ok: closedPnl > 0, text: `Realized PnL positif (${closedPnl.toFixed(3)} SOL)` },
+    { ok: profitFactor != null && profitFactor >= 1.3, text: `Profit factor ≥ 1,3 (${profitFactor == null ? '-' : profitFactor >= 99 ? 'tanpa rugi' : profitFactor.toFixed(2)})` },
+    { ok: closed.length > 0 && bestShare != null && bestShare < 0.5 && pnlExBest > 0, text: `Profit tersebar: trade terbaik ${bestShare == null ? '-' : (bestShare * 100).toFixed(0) + '%'} dari total profit, PnL tanpa trade terbaik ${pnlExBest.toFixed(3)} SOL` },
+    { ok: maxLossStreak <= 5, text: `Loss beruntun maks ≤ 5 (ada ${maxLossStreak})` },
+  ];
+  const verdict = closed.length < 20 ? 'data-kurang' : checks.every(c => c.ok) ? 'lolos' : 'gagal';
   return {
+    closedPnl, profitFactor, bestWin: best, bestShare, pnlExBest, avgHoldMs, medianHoldMs, checks, verdict,
     address, scannedTx: all.length, swaps: swaps.length, buys, sells, unmatchedSells: unmatched,
     closed: closed.length, wins: wins.length, losses: losses.length,
     winRate: closed.length ? wins.length / closed.length : null,
