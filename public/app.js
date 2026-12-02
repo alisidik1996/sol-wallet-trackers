@@ -59,7 +59,7 @@ function renderAna(){
     if(r.error)return `<tr><td>${esc(r.label)}</td><td colspan=10 class="r">${esc(r.error)}</td></tr>`;
     const bad=r.closed>=3&&(r.pnl<0||r.winRate<0.4||r.maxLossStreak>=3);
     const per=r.from?Math.max(1,Math.round((r.to-r.from)/864e5))+' hari':'-';
-    return `<tr style="${bad?'background:#fdf1f1':''}"><td><b>${esc(r.label)}</b><div class="mono lbl">${sh(r.address)}</div></td>
+    return `<tr class="${bad?'bad':''}"><td><b>${esc(r.label)}</b><div class="mono lbl">${sh(r.address)}</div></td>
      <td>${r.buys}</td><td>${r.sells}${r.unmatchedSells?` <span class="lbl" title="jual tanpa data beli">(${r.unmatchedSells} diabaikan)</span>`:''}</td><td>${r.closed}</td>
      <td><span class="g">${r.wins}</span> / <span class="r">${r.losses}</span></td>
      <td class="${r.winRate==null?'':r.winRate>=0.5?'g':'r'}">${r.winRate==null?'-':(r.winRate*100).toFixed(0)+'%'}</td>
