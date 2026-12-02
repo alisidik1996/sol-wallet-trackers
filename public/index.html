@@ -25,6 +25,14 @@
     <label class="lbl">Fee+slippage % <input id="sf" type="number" step="0.1" min="0" style="width:80px"></label>
     <button class="b" onclick="saveSettings()">Simpan</button>
     <button class="b red" onclick="resetSim()" style="margin-left:auto">Reset saldo ke 1 SOL</button></div></div>
+  <div class="card"><b>Aturan exit (simulasi)</b> <span class="lbl">Porsi take profit dihitung dari jumlah token awal; stop loss dari harga entry rata-rata</span>
+    <div class="row" style="margin-top:10px">
+      <label class="lbl"><input type="checkbox" id="xe"> Aktif</label>
+      <label class="lbl">TP1 di <input id="x1" type="number" step="0.1" min="1.1" style="width:70px">x jual <input id="p1" type="number" min="1" max="100" style="width:60px">%</label>
+      <label class="lbl">TP2 di <input id="x2" type="number" step="0.1" min="1.2" style="width:70px">x jual <input id="p2" type="number" min="1" max="100" style="width:60px">%</label>
+      <label class="lbl">Stop loss <input id="xs" type="number" min="1" max="99" style="width:60px">%</label>
+      <label class="lbl"><input type="checkbox" id="xf"> Sisa posisi ikut dijual saat wallet target jual</label>
+      <button class="b" onclick="saveExit()">Simpan aturan exit</button></div></div>
   <div class="card"><b>Wallet dipantau</b><table id="wt"></table></div>
 </section>
 
