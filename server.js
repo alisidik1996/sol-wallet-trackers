@@ -20,7 +20,8 @@ const DATA = process.env.DATA_FILE || path.join(__dirname, 'data', 'sim.json');
 // ---- state ----
 const fresh = () => ({
   startBalance: 1, balance: 1,
-  settings: { buySol: 0.1, feePct: 0.5, exit: { enabled: true, tp1x: 2, tp1pct: 50, tp2x: 5, tp2pct: 30, slPct: 40, followSell: true } },
+  settings: { buySol: 0.1, feePct: 0.5, exit: { enabled: true, tp1x: 2, tp1pct: 50, tp2x: 5, tp2pct: 30, slPct: 40, followSell: true }, risk: { enabled: true, maxPosPct: 2, maxOpen: 5, dailyLossPct: 5 } },
+  kill: { active: false, reason: '', since: 0 }, // kill switch: berhenti membuka posisi baru
   wallets: [],      // {address,label,copy,since}
   positions: {},    // mint -> {mint,symbol,amount,costSol,source,lastPrice}
   trades: [],       // riwayat simulasi
@@ -32,7 +33,7 @@ const fresh = () => ({
 let state = fresh();
 if (fs.existsSync(DATA)) try { state = { ...fresh(), ...JSON.parse(fs.readFileSync(DATA, 'utf8')) }; } catch {}
 // data lama belum punya pengaturan baru: lengkapi dengan nilai bawaan
-state.settings = { ...fresh().settings, ...state.settings, exit: { ...fresh().settings.exit, ...(state.settings?.exit || {}) } };
+state.settings = { ...fresh().settings, ...state.settings, exit: { ...fresh().settings.exit, ...(state.settings?.exit || {}) }, risk: { ...fresh().settings.risk, ...(state.settings?.risk || {}) } };
 const save = () => { fs.mkdirSync(path.dirname(DATA), { recursive: true }); fs.writeFileSync(DATA, JSON.stringify(state, null, 1)); };
 
 // ---- helius ----
@@ -367,8 +368,16 @@ function copy(wallet, tx, sw) {
   const fee = state.settings.feePct / 100;
   const base = { venue: sw.venue, time: tx.timestamp * 1000, signature: tx.signature, wallet: wallet.address, label: wallet.label, mint: sw.mint, price };
   if (sw.side === 'buy') {
-    const spend = Math.min(state.settings.buySol, state.balance);
-    if (spend <= 0.0001) { state.trades.unshift({ ...base, side: 'buy', status: 'skip: saldo habis', sol: 0, amount: 0 }); return; }
+    const skip = why => state.trades.unshift({ ...base, side: 'buy', status: 'skip: ' + why, sol: 0, amount: 0 });
+    const rk = state.settings.risk;
+    if (rk.enabled) {
+      evaluateKill();
+      if (state.kill.active) return skip('kill switch aktif');
+      if (!state.positions[sw.mint] && Object.keys(state.positions).length >= rk.maxOpen) return skip('maks posisi terbuka (' + rk.maxOpen + ')');
+    }
+    let spend = Math.min(state.settings.buySol, state.balance);
+    if (rk.enabled) spend = Math.min(spend, portfolioValue() * rk.maxPosPct / 100); // batas ukuran per posisi
+    if (spend <= 0.0001) return skip('saldo habis / batas ukuran posisi');
     const amount = (spend * (1 - fee)) / price;
     state.balance -= spend;
     const p = state.positions[sw.mint] || { mint: sw.mint, symbol: sw.mint.slice(0, 4), amount: 0, costSol: 0, source: wallet.address };
@@ -385,6 +394,20 @@ function copy(wallet, tx, sw) {
     sellFraction(p, 1, price, 'ikut target jual', base);
   }
 }
+// Nilai portofolio berbasis modal (saldo + modal posisi terbuka), tanpa perlu harga pasar
+function portfolioValue() { return state.balance + Object.values(state.positions).reduce((a, p) => a + p.costSol, 0); }
+// PnL realized hari ini (sejak 00:00 waktu server)
+function dailyPnl() {
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  return state.trades.reduce((a, t) => a + (t.side === 'sell' && t.status === 'ok' && t.pnl != null && t.time >= d.getTime() ? t.pnl : 0), 0);
+}
+// Rugi harian melewati batas -> kill switch aktif sampai direset manual
+function evaluateKill() {
+  const rk = state.settings.risk;
+  if (!rk.enabled || state.kill.active) return;
+  const loss = -dailyPnl(), limit = portfolioValue() * rk.dailyLossPct / 100;
+  if (loss > 0 && loss >= limit) state.kill = { active: true, since: Date.now(), reason: `Rugi harian ${loss.toFixed(4)} SOL melewati batas ${rk.dailyLossPct}% (${limit.toFixed(4)} SOL)` };
+}
 // Jual sebagian/seluruh posisi di harga tertentu; mencatat trade dengan alasan
 function sellFraction(p, frac, price, reason, base) {
   const fee = state.settings.feePct / 100;
@@ -393,6 +416,7 @@ function sellFraction(p, frac, price, reason, base) {
   state.trades.unshift({ ...base, price, side: 'sell', status: 'ok', sol: proceeds, amount: amt, pnl: proceeds - cost, reason });
   p.amount -= amt; p.costSol -= cost;
   if (frac >= 0.999999 || p.amount <= 0) delete state.positions[p.mint];
+  evaluateKill();
 }
 // Aturan exit: take profit bertahap (porsi dari JUMLAH AWAL) dan stop loss dari harga entry rata-rata
 function checkExits() {
@@ -478,7 +502,7 @@ async function snapshot() {
   }
   const secMints = new Set([...Object.keys(state.positions), ...state.trades.slice(0, 150).map(t => t.mint)]);
   const security = Object.fromEntries([...secMints].filter(m => state.security[m]).map(m => [m, state.security[m]]));
-  return { ...state, security, seen: undefined, equityHistory: undefined, solUsd: usd, now: Date.now(), positions, equity: state.balance + value, hasKey: !!KEY, lastError };
+  return { ...state, security, dailyPnl: dailyPnl(), portfolioValue: portfolioValue(), seen: undefined, equityHistory: undefined, solUsd: usd, now: Date.now(), positions, equity: state.balance + value, hasKey: !!KEY, lastError };
 }
 
 // ---- http ----
@@ -540,6 +564,12 @@ http.createServer(async (req, res) => {
       const buy = Number(b.buySol), fee = Number(b.feePct);
       if (buy > 0 && buy <= 1000) state.settings.buySol = buy;
       if (fee >= 0 && fee < 50) state.settings.feePct = fee;
+      if (b.risk && typeof b.risk === 'object') {
+        const r = b.risk, next = { enabled: !!r.enabled, maxPosPct: Number(r.maxPosPct), maxOpen: Math.floor(Number(r.maxOpen)), dailyLossPct: Number(r.dailyLossPct) };
+        if (!(next.maxPosPct >= 0.1 && next.maxPosPct <= 100 && next.maxOpen >= 1 && next.maxOpen <= 100 && next.dailyLossPct >= 0.5 && next.dailyLossPct <= 100))
+          return send(res, 400, { error: 'Batas risiko tidak valid: ukuran posisi 0,1-100%, maks posisi 1-100, rugi harian 0,5-100%' });
+        state.settings.risk = next;
+      }
       if (b.exit && typeof b.exit === 'object') {
         const e = b.exit, n = k => Number(e[k]), cur = state.settings.exit;
         const next = { ...cur, enabled: !!e.enabled, followSell: !!e.followSell, tp1x: n('tp1x'), tp1pct: n('tp1pct'), tp2x: n('tp2x'), tp2pct: n('tp2pct'), slPct: n('slPct') };
@@ -549,8 +579,13 @@ http.createServer(async (req, res) => {
       }
       save(); return send(res, 200, { ok: true });
     }
+    if (url.pathname === '/api/kill' && req.method === 'POST') {
+      const b = await body(req);
+      state.kill = b.active ? { active: true, since: Date.now(), reason: 'Dihentikan manual' } : { active: false, reason: '', since: 0 };
+      save(); broadcast(); return send(res, 200, { ok: true });
+    }
     if (url.pathname === '/api/reset' && req.method === 'POST') {
-      const keep = { wallets: state.wallets.map(w => ({ ...w, copy: false })), settings: state.settings, tokens: state.tokens, security: state.security };
+      const keep = { wallets: state.wallets.map(w => ({ ...w, copy: false })), settings: state.settings, tokens: state.tokens, security: state.security }; // kill switch ikut direset lewat fresh()
       state = { ...fresh(), ...keep }; save(); return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/poll' && req.method === 'POST') { await poll(); return send(res, 200, { ok: true }); }
