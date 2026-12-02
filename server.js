@@ -175,6 +175,65 @@ async function analyze(address, pages = 3) {
 }
 const anCache = {};
 
+// ---- cari wallet baru dari early buyer sebuah token ----
+// Biaya per pencarian: 1 (daftar signature tertua) + 1 (parse maks 100 tx) + N (analisis tiap buyer, 1 halaman).
+async function parseMany(sigs) {
+  const out = [];
+  for (let i = 0; i < sigs.length; i += 100) {
+    const r = await fetch(`https://api.helius.xyz/v0/transactions?api-key=${KEY}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ transactions: sigs.slice(i, i + 100) }),
+    });
+    if (!r.ok) throw new Error(`Helius ${r.status}`);
+    out.push(...await r.json());
+  }
+  return out;
+}
+const discCache = {};
+async function discover(mint, validate) {
+  const c = discCache[mint];
+  if (c && c.validate >= validate && Date.now() - c.t < 600000) return c.v;
+  // transaksi TERTUA token ini (getTransactionsForAddress, sortOrder asc)
+  const res = await rpc('getTransactionsForAddress', [mint, { transactionDetails: 'signatures', sortOrder: 'asc', limit: 100 }]);
+  const sigs = (res?.data || []).filter(x => x.err === null).map(x => x.signature);
+  if (!sigs.length) throw new Error('Tidak ada transaksi ditemukan untuk token ini');
+  const parsed = await parseMany(sigs);
+  const buyers = new Map(); // alamat -> {rank, sol, time}
+  parsed.sort((a, b) => a.timestamp - b.timestamp);
+  for (const tx of parsed) {
+    const s = parseSwap(tx, tx.feePayer);
+    if (s && s.side === 'buy' && s.mint === mint && !buyers.has(tx.feePayer)) buyers.set(tx.feePayer, { rank: buyers.size + 1, sol: s.sol, time: tx.timestamp * 1000 });
+  }
+  const list = [...buyers.entries()].slice(0, 40).map(([address, b]) => ({ address, ...b }));
+  const rows = [];
+  for (const b of list.slice(0, validate)) {
+    try {
+      const a = await analyze(b.address, 1);
+      rows.push({ ...b, closed: a.closed, wins: a.wins, winRate: a.winRate, pnl: a.pnl, verdict: a.verdict, maxLossStreak: a.maxLossStreak, profitFactor: a.profitFactor });
+    } catch (e) { rows.push({ ...b, error: e.message }); }
+    await new Promise(r => setTimeout(r, 250));
+  }
+  const v = { mint, totalBuyers: list.length, scannedTx: sigs.length, unvalidated: list.slice(validate), rows };
+  discCache[mint] = { t: Date.now(), validate, v };
+  return v;
+}
+// Kandidat token yang sedang naik besar (DexScreener, gratis): dari daftar boost teratas dan profil terbaru
+async function candidates() {
+  const get = async u => { try { return await (await fetch(u)).json(); } catch { return []; } };
+  const [a, b] = await Promise.all([get('https://api.dexscreener.com/token-boosts/top/v1'), get('https://api.dexscreener.com/token-profiles/latest/v1')]);
+  const addrs = [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].filter(x => x.chainId === 'solana').map(x => x.tokenAddress))].slice(0, 60);
+  const best = {};
+  for (let i = 0; i < addrs.length; i += 30) {
+    const j = await get(`https://api.dexscreener.com/latest/dex/tokens/${addrs.slice(i, i + 30).join(',')}`);
+    for (const p of j.pairs || []) {
+      if (p.chainId !== 'solana') continue;
+      const m = p.baseToken.address;
+      if (!best[m] || (p.liquidity?.usd || 0) > (best[m].liquidity?.usd || 0)) best[m] = p;
+    }
+  }
+  return Object.values(best).map(p => ({ mint: p.baseToken.address, symbol: p.baseToken.symbol, name: p.baseToken.name, h24: p.priceChange?.h24 ?? null, h6: p.priceChange?.h6 ?? null, mcap: p.marketCap || p.fdv || null, liqUsd: p.liquidity?.usd ?? null, dex: p.dexId }))
+    .filter(x => x.h24 != null).sort((x, y) => y.h24 - x.h24).slice(0, 15);
+}
+
 // ---- harga (DexScreener, gratis) ----
 const priceCache = {};
 async function tokenInfo(mint) {
@@ -604,6 +663,13 @@ http.createServer(async (req, res) => {
       if (!validAddr(m)) return send(res, 400, { error: 'Mint tidak valid' });
       try { state.security[m] = await checkToken(m); save(); } catch (e) { return send(res, 200, { mint: m, error: e.message }); }
       return send(res, 200, state.security[m]);
+    }
+    if (url.pathname === '/api/candidates') return send(res, 200, await candidates());
+    if (url.pathname === '/api/discover' && req.method === 'POST') {
+      const b = await body(req);
+      if (!validAddr(b.mint)) return send(res, 400, { error: 'Mint tidak valid' });
+      const n = Math.max(1, Math.min(15, Math.floor(Number(b.validate) || 10)));
+      try { return send(res, 200, await discover(b.mint, n)); } catch (e) { return send(res, 200, { error: e.message }); }
     }
     if (url.pathname === '/api/history') return send(res, 200, { equity: state.equityHistory, start: state.startBalance });
     if (url.pathname === '/api/stream') {
