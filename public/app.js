@@ -101,6 +101,7 @@ function render(s){
   $('#ht').innerHTML='<tr><th>Waktu</th><th>Sisi</th><th>Wallet</th><th>Token</th><th>Risiko</th><th>Info entry</th><th>Venue</th><th>SOL</th><th>Harga target</th><th>PnL</th><th>Status</th></tr>'+
     (filteredTrades().map(t=>`<tr><td data-l="Waktu">${when(t.time)}</td><td data-l="Sisi" class="${t.side==='buy'?'g':'r'}"><b>${t.side.toUpperCase()}</b></td><td data-l="Wallet">${esc(t.label)}</td><td data-l="Token">${tok(t.mint)}</td><td data-l="Risiko">${sec(t.mint)}</td><td data-l="Info entry">${t.side==='buy'&&t.status==='ok'?entryInfo(t.info,t.mint,t.time):'-'}</td><td data-l="Venue">${esc(t.venue||'-')}</td><td data-l="SOL">${money(t.sol||0)}</td><td data-l="Harga target">${pxBoth(t.price)}</td><td data-l="PnL" class="${cls(t.pnl||0)}">${t.pnl!=null?money(t.pnl,true):'-'}</td><td data-l="Status">${esc(t.status)}${t.reason?`<div class="sub">${esc(t.reason)}</div>`:''}</td></tr>`).join('')||'<tr><td colspan=11 class="lbl">Tidak ada trade yang cocok</td></tr>');
   drawPnl();
+  renderSummary(s);
   if(!eqStarted){eqStarted=true;drawEquity()}
 }
 // ---- dialog (pengganti alert/confirm bawaan browser) ----
@@ -187,6 +188,32 @@ async function runAnalytics(){
   }
   $('#anas').textContent='Selesai'; $('#anab').disabled=false;
 }
+// ---- ringkasan simulasi (dari riwayat trade) ----
+function renderSummary(s){
+  const sells=s.trades.filter(t=>t.side==='sell'&&t.status==='ok'&&t.pnl!=null);
+  const wins=sells.filter(t=>t.pnl>0),loss=sells.filter(t=>t.pnl<=0);
+  const sum=a=>a.reduce((x,t)=>x+t.pnl,0);
+  const best=sells.reduce((b,t)=>!b||t.pnl>b.pnl?t:b,null),worst=sells.reduce((b,t)=>!b||t.pnl<b.pnl?t:b,null);
+  const unreal=s.positions.reduce((x,p)=>x+p.pnl,0);
+  const nm=t=>(TOK[t.mint]||{}).symbol||sh(t.mint);
+  const row=(l,v)=>`<div class="srow"><span class="lbl">${l}</span><span>${v}</span></div>`;
+  $('#sum').innerHTML=
+    row('Jual tercatat',sells.length+' ('+wins.length+' untung · '+loss.length+' rugi)')+
+    row('Win rate jual',sells.length?(wins.length/sells.length*100).toFixed(0)+'%':'-')+
+    row('PnL realized',`<b class="${cls(sum(sells))}">${sum(sells)>=0?'+':''}${sum(sells).toFixed(4)} SOL</b> <span class="sub">${usd(sum(sells))}</span>`)+
+    row('PnL belum realized',`<b class="${cls(unreal)}">${unreal>=0?'+':''}${unreal.toFixed(4)} SOL</b> <span class="sub">${usd(unreal)}</span>`)+
+    row('Rata-rata untung / rugi',wins.length||loss.length?`<span class="g">${(wins.length?sum(wins)/wins.length:0).toFixed(4)}</span> / <span class="r">${(loss.length?sum(loss)/loss.length:0).toFixed(4)}</span> SOL`:'-')+
+    row('Trade terbaik',best?`${esc(nm(best))} <span class="g">+${best.pnl.toFixed(4)}</span>`:'-')+
+    row('Trade terburuk',worst&&worst.pnl<0?`${esc(nm(worst))} <span class="r">${worst.pnl.toFixed(4)}</span>`:'-')+
+    row('Posisi terbuka',s.positions.length+' dari maks '+s.settings.risk.maxOpen)+
+    row('PnL realized hari ini',`<span class="${cls(s.dailyPnl||0)}">${(s.dailyPnl||0).toFixed(4)} SOL</span>`);
+  const by={};
+  for(const t of s.trades){if(t.status!=='ok')continue;const w=by[t.wallet]||(by[t.wallet]={label:t.label,buys:0,sells:0,pnl:0,wins:0});if(t.side==='buy')w.buys++;else{w.sells++;w.pnl+=t.pnl||0;if((t.pnl||0)>0)w.wins++}}
+  const ws=Object.values(by).sort((a,b)=>b.pnl-a.pnl);
+  $('#wsum').innerHTML='<tr><th>Wallet</th><th>Buy</th><th>Sell</th><th>Win rate</th><th>PnL</th></tr>'+
+    (ws.map(w=>`<tr><td data-l="Wallet">${esc(w.label)}</td><td data-l="Buy">${w.buys}</td><td data-l="Sell">${w.sells}</td><td data-l="Win rate">${w.sells?(w.wins/w.sells*100).toFixed(0)+'%':'-'}</td><td data-l="PnL" class="${cls(w.pnl)}">${w.pnl>=0?'+':''}${w.pnl.toFixed(4)} SOL</td></tr>`).join('')||'<tr><td colspan=5 class="lbl">Belum ada trade</td></tr>');
+}
+
 // ---- grafik (Chart.js) ----
 
 const axis={grid:{color:'rgba(255,255,255,.05)'},ticks:{color:'#8591a8',maxTicksLimit:6}};
@@ -194,9 +221,18 @@ const baseOpt={responsive:true,maintainAspectRatio:false,animation:false,interac
 async function drawEquity(){
   if(typeof Chart==='undefined'){$('#eEq').textContent='Chart.js gagal dimuat (cek koneksi internet)';return}
   let h;try{h=await api('/api/history')}catch{$('#eEq').textContent='Gagal memuat riwayat ekuitas';return}
-  const pts=[...h.equity];
+  let pts=[...h.equity];
+  let derived=false;
+  if(pts.length<3&&S){ // belum cukup titik per menit: rekonstruksi dari riwayat trade (ekuitas = modal awal + PnL realized kumulatif)
+    const sells=S.trades.filter(t=>t.side==='sell'&&t.status==='ok'&&t.pnl!=null).slice().reverse();
+    const t0=(S.trades.length?S.trades[S.trades.length-1].time:Date.now())-60000;
+    let e=h.start;pts=[{t:t0,equity:e}];
+    for(const t of sells){e+=t.pnl;pts.push({t:t.time,equity:e})}
+    derived=true;
+  }
   if(S)pts.push({t:S.now||Date.now(),equity:S.equity});
-  $('#eEq').textContent=pts.length<3?'Menunggu data... titik baru tercatat tiap 1 menit':'';
+  $('#eEq').textContent=pts.length<2?'Menunggu data…':'';
+  $('#eqNote').textContent=derived?'(dari riwayat trade, realized)':'(tercatat tiap menit)';
   const up=pts.length&&pts.at(-1).equity>=h.start;
   const col=up?'#22d39a':'#ff5d73';
   const data={labels:pts.map(p=>new Date(p.t).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})),datasets:[{data:pts.map(p=>p.equity),borderColor:col,backgroundColor:up?'rgba(34,211,154,.12)':'rgba(255,93,115,.12)',fill:true,pointRadius:0,borderWidth:2,tension:.25}]};
